@@ -246,6 +246,82 @@ func (s *Store) UpdateNetwork(publicHost, tag string, mtu int) error {
 	return s.saveLocked()
 }
 
+// SetWebUIPasswordHash stores a bcrypt password hash for Web UI auth (empty disables auth).
+func (s *Store) SetWebUIPasswordHash(hash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cfg.WebUIPasswordHash = strings.TrimSpace(hash)
+	return s.saveLocked()
+}
+
+// UpdateDNS validates and persists the DNS resolver list pushed to clients.
+func (s *Store) UpdateDNS(dns []string) error {
+	cleaned := make([]string, 0, len(dns))
+	for _, entry := range dns {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		if net.ParseIP(trimmed) == nil {
+			return fmt.Errorf("config: invalid DNS IP %q", trimmed)
+		}
+		cleaned = append(cleaned, trimmed)
+	}
+	if len(cleaned) == 0 {
+		return errors.New("config: at least one DNS server IP is required")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cfg.DNS = cleaned
+	return s.saveLocked()
+}
+
+// UpdateNetworkSettings updates all editable network parameters atomically from the Web UI.
+func (s *Store) UpdateNetworkSettings(publicHost, tag string, mtu int, dns []string, listenAddr, webUIAddr string) error {
+	cleanedDNS := make([]string, 0, len(dns))
+	for _, entry := range dns {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		if net.ParseIP(trimmed) == nil {
+			return fmt.Errorf("config: invalid DNS IP %q", trimmed)
+		}
+		cleanedDNS = append(cleanedDNS, trimmed)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.cfg.PublicHost = strings.TrimSpace(publicHost)
+	if strings.TrimSpace(tag) != "" {
+		s.cfg.InterfaceTag = strings.TrimSpace(tag)
+	}
+	if mtu != 0 {
+		if mtu < protocol.MinMTU || mtu > protocol.MaxMTU {
+			return fmt.Errorf("config: MTU %d out of range [%d..%d]", mtu, protocol.MinMTU, protocol.MaxMTU)
+		}
+		s.cfg.MTU = mtu
+	}
+	if len(cleanedDNS) > 0 {
+		s.cfg.DNS = cleanedDNS
+	}
+	if strings.TrimSpace(listenAddr) != "" {
+		if _, _, err := net.SplitHostPort(strings.TrimSpace(listenAddr)); err != nil {
+			return fmt.Errorf("config: invalid listen_addr %q: %w", listenAddr, err)
+		}
+		s.cfg.ListenAddr = strings.TrimSpace(listenAddr)
+	}
+	if strings.TrimSpace(webUIAddr) != "" {
+		if _, _, err := net.SplitHostPort(strings.TrimSpace(webUIAddr)); err != nil {
+			return fmt.Errorf("config: invalid web_ui_addr %q: %w", webUIAddr, err)
+		}
+		s.cfg.WebUIAddr = strings.TrimSpace(webUIAddr)
+	}
+	return s.saveLocked()
+}
+
 // SetListenAddresses overrides ListenAddr and/or WebUIAddr when non-empty.
 func (s *Store) SetListenAddresses(listenAddr, webUIAddr string) error {
 	s.mu.Lock()

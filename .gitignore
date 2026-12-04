@@ -22,9 +22,12 @@ coverage.*
 
 # Web UI / Node
 webui/node_modules/
+webui/.vite/
 webui/build/
 webui/.svelte-kit/
 webui/dist/
+server/api/dist/*
+!server/api/dist/.gitkeep
 
 # Android / Gradle / IDE
 android/.gradle/

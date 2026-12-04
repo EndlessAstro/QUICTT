@@ -5,12 +5,15 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/EndlessAstro/QUICTT/server/api"
 	"github.com/EndlessAstro/QUICTT/server/config"
 	"github.com/EndlessAstro/QUICTT/server/daemon"
 	"github.com/EndlessAstro/QUICTT/server/ndms"
@@ -23,11 +26,12 @@ var Version = "dev"
 func main() {
 	configDir := flag.String("config-dir", "/opt/etc/quictt", "configuration directory")
 	listenAddr := flag.String("listen", "", "override UDP listen address (default 0.0.0.0:56000)")
-	webUIAddr := flag.String("webui", "", "override Web UI address (default 0.0.0.0:2223)")
-	tag := flag.String("tag", "", "Netcraze/Keenetic interface tag visible in firc (default QUICTT)")
-	publicHost := flag.String("host", "", "public IP or CrazeDNS domain for quictt:// links")
+	webUIAddr := flag.String("webui", "", "override Web UI address or 'off' to disable (default 0.0.0.0:2223)")
+	tag := flag.String("tag", "", "NDMS interface description tag (default QUICTT)")
+	publicHost := flag.String("host", "", "public IP or DDNS domain for quictt:// links")
 	mtu := flag.Int("mtu", 0, "TUN MTU (1180..1400, default 1280)")
-	noNDMS := flag.Bool("no-ndms", false, "skip Netcraze/Keenetic RCI integration (standard Linux VPS mode)")
+	noNDMS := flag.Bool("no-ndms", false, "skip NDMS RCI integration (standard Linux VPS mode)")
+	memoryTUN := flag.Bool("memory-tun", false, "use in-memory virtual TUN (for local development and smoke tests)")
 	rciURL := flag.String("rci-url", ndms.DefaultRCIBaseURL, "NDMS local RCI URL")
 
 	addClient := flag.String("add-client", "", "create a new client with the given name, print quictt:// URI, and exit")
@@ -41,12 +45,20 @@ func main() {
 		return
 	}
 
+	logBuf := api.NewLogBuffer(250)
+	log.SetOutput(io.MultiWriter(os.Stderr, logBuf))
+
 	store, err := config.LoadOrInit(*configDir)
 	if err != nil {
 		log.Fatalf("[CONFIG] %v", err)
 	}
-	if *listenAddr != "" || *webUIAddr != "" {
-		if err := store.SetListenAddresses(*listenAddr, *webUIAddr); err != nil {
+	overrideWebUI := *webUIAddr
+	disableWebUI := strings.EqualFold(strings.TrimSpace(overrideWebUI), "off")
+	if disableWebUI {
+		overrideWebUI = ""
+	}
+	if *listenAddr != "" || overrideWebUI != "" {
+		if err := store.SetListenAddresses(*listenAddr, overrideWebUI); err != nil {
 			log.Fatalf("[CONFIG] %v", err)
 		}
 	}
@@ -102,7 +114,7 @@ func main() {
 
 	var rciSpec *ndms.OpkgTunSpec
 	var rciClient *ndms.Client
-	if !*noNDMS {
+	if !*noNDMS && !*memoryTUN {
 		rciClient = ndms.NewClient(*rciURL)
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		spec, rciErr := rciClient.DetectAndAllocate(ctx, cfg.InterfaceTag, cfg.OpkgTunIndex)
@@ -121,9 +133,15 @@ func main() {
 		}
 	}
 
-	tunDev, err := tun.Open(tunCfg)
-	if err != nil {
-		log.Fatalf("[TUN] %v", err)
+	var tunDev tun.Device
+	if *memoryTUN {
+		tunDev = tun.NewMemoryDevice("memtun0", cfg.MTU)
+		log.Printf("[TUN] running with in-memory virtual TUN device (memtun0)")
+	} else {
+		tunDev, err = tun.Open(tunCfg)
+		if err != nil {
+			log.Fatalf("[TUN] %v", err)
+		}
 	}
 
 	if rciSpec != nil && rciClient != nil {
@@ -133,7 +151,7 @@ func main() {
 		if actErr != nil {
 			log.Printf("[NDMS] activate %s warning: %v", rciSpec.NDMSName, actErr)
 		} else {
-			log.Printf("[NDMS] %s active with tag %q (ready for firc LAN interception)", rciSpec.NDMSName, rciSpec.Tag)
+			log.Printf("[NDMS] %s active with tag %q", rciSpec.NDMSName, rciSpec.Tag)
 		}
 	}
 
@@ -151,11 +169,44 @@ func main() {
 		log.Fatalf("[SERVER] %v", err)
 	}
 
+	var webSrv *api.Server
+	if !disableWebUI {
+		var tagUpdater api.TagUpdater
+		ndmsName := ""
+		ndmsManaged := false
+		if rciSpec != nil && rciClient != nil {
+			tagUpdater = rciClient
+			ndmsName = rciSpec.NDMSName
+			ndmsManaged = true
+		}
+		webSrv, err = api.NewServer(store, srv, logBuf, tagUpdater, api.RuntimeInfo{
+			Version:     Version,
+			StartTime:   time.Now(),
+			TUNName:     tunDev.Name(),
+			NDMSName:    ndmsName,
+			NDMSManaged: ndmsManaged,
+		})
+		if err != nil {
+			log.Printf("[API] init warning: %v", err)
+		} else if err := webSrv.Start(); err != nil {
+			log.Printf("[API] listen warning on %s: %v", cfg.WebUIAddr, err)
+			webSrv = nil
+		}
+	}
+
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	sig := <-sigCh
 	log.Printf("[SYS] received %s, shutting down...", sig)
 	runCancel()
+
+	if webSrv != nil {
+		shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		if err := webSrv.Shutdown(shutCtx); err != nil {
+			log.Printf("[API] shutdown error: %v", err)
+		}
+		shutCancel()
+	}
 	if err := srv.Stop(); err != nil {
 		log.Printf("[SYS] stop error: %v", err)
 	}
