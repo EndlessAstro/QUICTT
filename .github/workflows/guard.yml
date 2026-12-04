@@ -1,0 +1,70 @@
+name: Guard
+
+on:
+  push:
+    branches: [main, develop]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  repo-guard:
+    name: Formatting, Modules & Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Check gofmt formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted Go files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Check go.mod and go.sum tidiness
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+      - name: Check shell scripts for CRLF line endings
+        run: |
+          if grep -rn $'\r' scripts/entware/ scripts/build-server.sh; then
+            echo "CRLF line endings detected in shell scripts"
+            exit 1
+          fi
+
+      - name: Check repository hygiene and secrets
+        run: |
+          if git grep -nE 'BEGIN [A-Z ]*PRIVATE KEY' -- . ; then
+            echo "Private key material detected in tracked files"
+            exit 1
+          fi
+          forbidden=$(git ls-files '*.pem' '*.key' '*.p12' '*.jks' '.env' '.env.*')
+          if [ -n "$forbidden" ]; then
+            echo "Forbidden secret files tracked in git:"
+            echo "$forbidden"
+            exit 1
+          fi
+
+  shellcheck:
+    name: ShellCheck Entware & Build Scripts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run shellcheck
+        run: shellcheck -S warning scripts/entware/install.sh scripts/entware/uninstall.sh scripts/entware/S99quictt scripts/entware/netfilter-hook.sh scripts/build-server.sh

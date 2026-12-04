@@ -6,9 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   go-checks:
-    name: Go Vet & Race Tests
+    name: Go Vet, Race Tests & Coverage
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -24,14 +27,35 @@ jobs:
         run: go vet ./...
 
       - name: Run tests with race detector
-        run: go test -race -v -count=1 ./...
+        run: go test -race -coverprofile=coverage.out -v -count=1 ./...
 
-  shell-checks:
-    name: ShellCheck Entware Scripts
+      - name: Print total coverage
+        run: go tool cover -func=coverage.out | tail -n 1
+
+  compile-matrix:
+    name: Cross-OS Compile Check (${{ matrix.goos }}/${{ matrix.goarch }})
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run shellcheck
-        run: shellcheck -S warning scripts/entware/install.sh scripts/entware/uninstall.sh scripts/entware/S99quictt scripts/entware/netfilter-hook.sh scripts/build-server.sh
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Compile packages
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: go build ./...
