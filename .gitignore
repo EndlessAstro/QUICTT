@@ -13,7 +13,7 @@ local.properties
 
 # Go builds & coverage
 bin/
-dist/
+/dist/
 *.exe
 *.out
 *.aar
