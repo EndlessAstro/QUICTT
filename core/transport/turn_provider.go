@@ -1,0 +1,221 @@
+package transport
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	neturl "net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pion/logging"
+	"github.com/pion/transport/v5/stdnet"
+	"github.com/pion/turn/v5"
+)
+
+// TurnCredentials holds temporary or static TURN relay credentials.
+type TurnCredentials struct {
+	URLs      []string
+	Username  string
+	Password  string
+	ExpiresAt time.Time
+}
+
+// TurnCredentialsProvider supplies TURN relay credentials cleanly without coupling core
+// to any specific signaling or third-party service.
+type TurnCredentialsProvider interface {
+	GetCredentials(ctx context.Context) (TurnCredentials, error)
+}
+
+// StandardTurnProvider parses standard RFC 5766 turn://user:pass@host:port URIs.
+type StandardTurnProvider struct {
+	creds TurnCredentials
+}
+
+// NewStandardTurnProvider creates a TurnCredentialsProvider from one or more turn:// URIs.
+func NewStandardTurnProvider(uris []string) (*StandardTurnProvider, error) {
+	if len(uris) == 0 {
+		return nil, errors.New("turn: at least one TURN URI is required")
+	}
+	var urls []string
+	var user, pass string
+	for _, raw := range uris {
+		u, err := neturl.Parse(strings.TrimSpace(raw))
+		if err != nil {
+			return nil, fmt.Errorf("turn: parse URI %q: %w", raw, err)
+		}
+		if u.Scheme != "turn" && u.Scheme != "turns" {
+			return nil, fmt.Errorf("turn: unsupported scheme %q (want turn:// or turns://)", u.Scheme)
+		}
+		if u.Host == "" {
+			return nil, fmt.Errorf("turn: missing host in %q", raw)
+		}
+		hostPort := u.Host
+		if _, _, err := net.SplitHostPort(hostPort); err != nil {
+			if u.Scheme == "turns" {
+				hostPort = net.JoinHostPort(hostPort, "5349")
+			} else {
+				hostPort = net.JoinHostPort(hostPort, "3478")
+			}
+		}
+		urls = append(urls, hostPort)
+		if u.User != nil {
+			if user == "" {
+				user = u.User.Username()
+			}
+			if p, ok := u.User.Password(); ok && pass == "" {
+				pass = p
+			}
+		}
+	}
+	return &StandardTurnProvider{
+		creds: TurnCredentials{
+			URLs:     urls,
+			Username: user,
+			Password: pass,
+		},
+	}, nil
+}
+
+func (p *StandardTurnProvider) GetCredentials(_ context.Context) (TurnCredentials, error) {
+	return p.creds, nil
+}
+
+// AllocateGate enforces a global minimum interval (>= 200ms) between TURN Allocate requests
+// across parallel workers to prevent triggering relay quota rate-limits (RFC 5766 error 486).
+type AllocateGate struct {
+	mu       sync.Mutex
+	interval time.Duration
+	last     time.Time
+}
+
+func NewAllocateGate(interval time.Duration) *AllocateGate {
+	if interval <= 0 {
+		interval = 200 * time.Millisecond
+	}
+	return &AllocateGate{interval: interval}
+}
+
+func (g *AllocateGate) Wait(ctx context.Context) error {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	now := time.Now()
+	wait := g.last.Add(g.interval).Sub(now)
+	if wait > 0 {
+		g.last = now.Add(wait)
+	} else {
+		g.last = now
+		wait = 0
+	}
+	g.mu.Unlock()
+
+	if wait == 0 {
+		return nil
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+type noopLoggerFactory struct{}
+
+func (noopLoggerFactory) NewLogger(string) logging.LeveledLogger { return noopLogger{} }
+
+type noopLogger struct{}
+
+func (noopLogger) Trace(string)          {}
+func (noopLogger) Tracef(string, ...any) {}
+func (noopLogger) Debug(string)          {}
+func (noopLogger) Debugf(string, ...any) {}
+func (noopLogger) Info(string)           {}
+func (noopLogger) Infof(string, ...any)  {}
+func (noopLogger) Warn(string)           {}
+func (noopLogger) Warnf(string, ...any)  {}
+func (noopLogger) Error(string)          {}
+func (noopLogger) Errorf(string, ...any) {}
+
+type turnRelayCloser struct {
+	relay  net.PacketConn
+	client *turn.Client
+	sock   net.PacketConn
+}
+
+func (c *turnRelayCloser) Close() error {
+	var firstErr error
+	if c.relay != nil {
+		if err := c.relay.Close(); err != nil {
+			firstErr = err
+		}
+	}
+	if c.client != nil {
+		c.client.Close()
+	}
+	if c.sock != nil {
+		if err := c.sock.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// DialTURNRelay opens a UDP socket, authenticates with the TURN server, creates an allocation,
+// and returns the relayed net.PacketConn ready for CreatePermission / traffic to peerAddr.
+func DialTURNRelay(ctx context.Context, turnAddr string, creds TurnCredentials, peerAddr *net.UDPAddr, gate *AllocateGate) (net.PacketConn, io.Closer, error) {
+	if err := gate.Wait(ctx); err != nil {
+		return nil, nil, err
+	}
+	sock, err := net.ListenPacket("udp", ":0")
+	if err != nil {
+		return nil, nil, fmt.Errorf("turn listen udp: %w", err)
+	}
+	var family turn.RequestedAddressFamily
+	if peerAddr != nil && peerAddr.IP.To4() == nil {
+		family = turn.RequestedAddressFamilyIPv6
+	} else {
+		family = turn.RequestedAddressFamilyIPv4
+	}
+	tc, err := turn.NewClient(&turn.ClientConfig{
+		STUNServerAddr:         turnAddr,
+		TURNServerAddr:         turnAddr,
+		Conn:                   sock,
+		Net:                    new(stdnet.Net),
+		Username:               creds.Username,
+		Password:               creds.Password,
+		RequestedAddressFamily: family,
+		LoggerFactory:          noopLoggerFactory{},
+	})
+	if err != nil {
+		_ = sock.Close()
+		return nil, nil, fmt.Errorf("turn client: %w", err)
+	}
+	if err := tc.Listen(); err != nil {
+		tc.Close()
+		_ = sock.Close()
+		return nil, nil, fmt.Errorf("turn listen: %w", err)
+	}
+	relay, err := tc.AllocateWithContext(ctx)
+	if err != nil {
+		tc.Close()
+		_ = sock.Close()
+		return nil, nil, fmt.Errorf("turn allocate: %w", err)
+	}
+	if peerAddr != nil {
+		if err := tc.CreatePermission(peerAddr); err != nil {
+			_ = relay.Close()
+			tc.Close()
+			_ = sock.Close()
+			return nil, nil, fmt.Errorf("turn permission: %w", err)
+		}
+	}
+	return relay, &turnRelayCloser{relay: relay, client: tc, sock: sock}, nil
+}
