@@ -51,11 +51,11 @@
 **Interfaces:**
 - Produces: `WrapDirectPacketConn(pc net.PacketConn, obfsKey []byte) net.PacketConn`, `WrapRTPPacketConn(pc net.PacketConn, ssrc uint32, pt uint8, obfsKey []byte) net.PacketConn`
 
-- [ ] **Step 1: Write failing tests** — `TestDirectObfsRoundTrip`, `TestDirectObfsSilentDropOnGarbageAndWrongKey` (проверяет, что битый пакет / чужой ключ отбрасывается внутри `ReadFrom` и не отправляет ни одного байта в ответ на `WriteTo`), `TestRTPObfsHeaderFormat` (проверяет `V=2`, `PT=111`, монотонный `Seq` и `SSRC`).
-- [ ] **Step 2: Run test to verify failure** — `go test ./core/obfs/...` -> FAIL (packages not defined).
-- [ ] **Step 3: Implement `core/obfs/direct.go` and `core/obfs/rtp.go`** — HKDF-SHA256 вывод `K_obfs`, `ChaCha20-Poly1305` с 12-байтным nonce для `direct`, 12-байтный RTP-заголовок + быстрый XOR-стрим для `turn`, отправка 2–4 junk-пакетов при старте `direct`.
-- [ ] **Step 4: Run tests and verify pass** — `go test -v ./core/obfs/...` -> PASS.
-- [ ] **Step 5: Commit** — `git commit -m "feat(core): add direct stealth and RTP packet obfuscation"`
+- [x] **Step 1: Write failing tests** — `TestDirectObfsRoundTrip`, `TestDirectObfsSilentDropOnGarbageAndWrongKey` (проверяет, что битый пакет / чужой ключ отбрасывается внутри `ReadFrom` и не отправляет ни одного байта в ответ на `WriteTo`), `TestRTPObfsHeaderFormat` (проверяет `V=2`, `PT=111`, монотонный `Seq` и `SSRC`).
+- [x] **Step 2: Run test to verify failure** — `go test ./core/obfs/...` -> FAIL (packages not defined).
+- [x] **Step 3: Implement `core/obfs/direct.go` and `core/obfs/rtp.go`** — HKDF-SHA256 вывод `K_obfs`, `ChaCha20-Poly1305` с 12-байтным nonce для `direct`, 12-байтный RTP-заголовок + быстрый XOR-стрим для `turn`, отправка 2–4 junk-пакетов при старте `direct`.
+- [x] **Step 4: Run tests and verify pass** — `go test -v ./core/obfs/...` -> PASS.
+- [x] **Step 5: Commit** — `git commit -m "feat(core): add direct stealth and RTP packet obfuscation"`
 
 ### Task 1.2: Кодек протокола, RFC 9221 дейтаграммы и `quictt://` URI
 **Files:**
@@ -65,11 +65,11 @@
 **Interfaces:**
 - Produces: `Profile`, `EncodeURI(Profile) (string, error)`, `DecodeURI(string) (Profile, error)`, `WriteControlFrame(io.Writer, any) error`, `ReadControlFrame(io.Reader, any) error`, константы `FrameIPPacket = 0x01`, `FrameNoisePing = 0x02`, `FrameNoisePong = 0x03`, `FramePathProbe = 0x04`.
 
-- [ ] **Step 1: Write failing tests** — round-trip для `quictt://` (с доменом `myrouter.netcraze.pro` и IP `203.0.113.10`), валидация `MTU` (`1180..1400`), проверка сериализации JSON-кадров `Stream 0` с 4-байтной длиной и ограничением `64 KiB`.
-- [ ] **Step 2: Run test to verify failure** — `go test ./core/protocol/...` -> FAIL.
-- [ ] **Step 3: Implement `frames.go` and `uri.go`** — структуры `AuthRequest`, `AuthResponse`, `DeniedResponse`, `PingMessage`, `PongMessage`, `Profile` и кодирование/декодирование `quictt://`.
-- [ ] **Step 4: Run tests and verify pass** — `go test -v ./core/protocol/...` -> PASS.
-- [ ] **Step 5: Commit** — `git commit -m "feat(core): define QUICTT v1 control frames and profile URI codec"`
+- [x] **Step 1: Write failing tests** — round-trip для `quictt://` (с доменом `myrouter.netcraze.pro` и IP `203.0.113.10`), валидация `MTU` (`1180..1400`), проверка сериализации JSON-кадров `Stream 0` с 4-байтной длиной и ограничением `64 KiB`.
+- [x] **Step 2: Run test to verify failure** — `go test ./core/protocol/...` -> FAIL.
+- [x] **Step 3: Implement `frames.go` and `uri.go`** — структуры `AuthRequest`, `AuthResponse`, `DeniedResponse`, `PingMessage`, `PongMessage`, `Profile` и кодирование/декодирование `quictt://`.
+- [x] **Step 4: Run tests and verify pass** — `go test -v ./core/protocol/...` -> PASS.
+- [x] **Step 5: Commit** — `git commit -m "feat(core): define QUICTT v1 control frames and profile URI codec"`
 
 ### Task 1.3: Планировщик «комфортного шума» и защита от Doze
 **Files:**
@@ -79,11 +79,11 @@
 **Interfaces:**
 - Produces: `Planner` с методом `Step(now time.Time, screenOff bool) Decision{SendNoise bool, Dead bool, Woke bool}`, `NoteRx(now time.Time)`, `NotePong(now time.Time, rtt time.Duration)`.
 
-- [ ] **Step 1: Write failing tests** — проверка интервалов шума (`8..14s` при активном экране, `20..30s` в сне), порога смерти (`15s` / `45s`) и **Review Focus #1**: скачок времени на `+120s` (Doze) не должен сразу убивать поток, а должен ставить `Woke=true`, `SendNoise=true` и давать окно `5s` на ответ `0x03`.
-- [ ] **Step 2: Run test to verify failure** — `go test ./core/liveness/...` -> FAIL.
-- [ ] **Step 3: Implement `core/liveness/planner.go`** — детерминированная машина состояний с инжектируемым `rand`/`clock` для 100% воспроизводимых тестов.
-- [ ] **Step 4: Run tests and verify pass** — `go test -v ./core/liveness/...` -> PASS.
-- [ ] **Step 5: Commit** — `git commit -m "feat(core): add Doze-aware comfort-noise liveness planner"`
+- [x] **Step 1: Write failing tests** — проверка интервалов шума (`8..14s` при активном экране, `20..30s` в сне), порога смерти (`15s` / `45s`) и **Review Focus #1**: скачок времени на `+120s` (Doze) не должен сразу убивать поток, а должен ставить `Woke=true`, `SendNoise=true` и давать окно `5s` на ответ `0x03`.
+- [x] **Step 2: Run test to verify failure** — `go test ./core/liveness/...` -> FAIL.
+- [x] **Step 3: Implement `core/liveness/planner.go`** — детерминированная машина состояний с инжектируемым `rand`/`clock` для 100% воспроизводимых тестов.
+- [x] **Step 4: Run tests and verify pass** — `go test -v ./core/liveness/...` -> PASS.
+- [x] **Step 5: Commit** — `git commit -m "feat(core): add Doze-aware comfort-noise liveness planner"`
 
 ### Task 1.4: QUIC-сессия, TURN-пул (`pion/turn`), 5-tuple flow pinning и RTT-рейтинг
 **Files:**
@@ -94,11 +94,11 @@
 - Consumes: `core/obfs`, `core/protocol`, `core/liveness`
 - Produces: `TurnCredentials`, `TurnCredentialsProvider` interface (`GetCredentials(ctx context.Context) (TurnCredentials, error)`), `StandardTurnProvider` (`turn://`), `StreamPool`, `FlowKey` 5-tuple парсер IPv4/IPv6.
 
-- [ ] **Step 1: Write failing tests** — выбор лучшего потока по EWMA RTT, привязка 5-tuple к одному потоку при стабильной работе и **Review Focus #5**: мгновенная миграция flow на запасной поток при переходе текущего потока в `DEGRADED`/`DEAD`, а также глобальный лимит `allocateGate >= 200ms`.
-- [ ] **Step 2: Run test to verify failure** — `go test ./core/transport/...` -> FAIL.
-- [ ] **Step 3: Implement `turn_provider.go`, `quic_conn.go`, `pool.go`** — `quic.Transport` с `EnableDatagrams: true`, ALPN `quictt/1`, проверкой `cert_pin`, пулом из 4–8 потоков и горутиной шумовых `0x02`/`0x03` дейтаграмм.
-- [ ] **Step 4: Run tests and verify pass** — `go test -v ./core/transport/...` -> PASS.
-- [ ] **Step 5: Commit** — `git commit -m "feat(core): implement QUIC datagram transport and RTT-scored TURN pool"`
+- [x] **Step 1: Write failing tests** — выбор лучшего потока по EWMA RTT, привязка 5-tuple к одному потоку при стабильной работе и **Review Focus #5**: мгновенная миграция flow на запасной поток при переходе текущего потока в `DEGRADED`/`DEAD`, а также глобальный лимит `allocateGate >= 200ms`.
+- [x] **Step 2: Run test to verify failure** — `go test ./core/transport/...` -> FAIL.
+- [x] **Step 3: Implement `turn_provider.go`, `quic_conn.go`, `pool.go`** — `quic.Transport` с `EnableDatagrams: true`, ALPN `quictt/1`, проверкой `cert_pin`, пулом из 4–8 потоков и горутиной шумовых `0x02`/`0x03` дейтаграмм.
+- [x] **Step 4: Run tests and verify pass** — `go test -v ./core/transport/...` -> PASS.
+- [x] **Step 5: Commit** — `git commit -m "feat(core): implement QUIC datagram transport and RTT-scored TURN pool"`
 
 ### Task 1.5: Менеджер режимов (`direct`, `turn`, `auto`) и сквозной интеграционный тест
 **Files:**
@@ -109,11 +109,11 @@
 - Consumes: `core/transport`, `core/protocol`
 - Produces: `ClientEngine`, `ModeDirect`, `ModeTurn`, `ModeAuto` (опция автопилота, по умолчанию выключена — выбирается пользователем).
 
-- [ ] **Step 1: Write failing e2e test** — локальный loopback-сервер + клиент обмениваются IP-пакетами через `direct` и через mock TURN-релей, проверяется ручное переключение режимов и падение 1 потока в пуле без потери передаваемых данных.
-- [ ] **Step 2: Run test to verify failure** — `go test -v ./core -run TestEngineE2E` -> FAIL.
-- [ ] **Step 3: Implement `mode_manager.go` and `engine.go`** — жизненный цикл клиента, статистика RX/TX и состояние потоков для Android/CLI.
-- [ ] **Step 4: Run full `core/` test suite** — `go test -race ./core/...` -> PASS.
-- [ ] **Step 5: Commit** — `git commit -m "feat(core): add mode manager and end-to-end QUICTT engine tests"`
+- [x] **Step 1: Write failing e2e test** — локальный loopback-сервер + клиент обмениваются IP-пакетами через `direct` и через mock TURN-релей, проверяется ручное переключение режимов и падение 1 потока в пуле без потери передаваемых данных.
+- [x] **Step 2: Run test to verify failure** — `go test -v ./core -run TestEngineE2E` -> FAIL.
+- [x] **Step 3: Implement `mode_manager.go` and `engine.go`** — жизненный цикл клиента, статистика RX/TX и состояние потоков для Android/CLI.
+- [x] **Step 4: Run full `core/` test suite** — `go test -race ./core/...` -> PASS.
+- [x] **Step 5: Commit** — `git commit -m "feat(core): add mode manager and end-to-end QUICTT engine tests"`
 
 ---
 
