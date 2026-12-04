@@ -1,0 +1,89 @@
+#!/bin/sh
+# /opt/etc/init.d/S99quictt — Entware init script for QUICTT server
+
+ENABLED="yes"
+PROCS="quictt-server"
+BIN="/opt/bin/quictt-server"
+CONF_DIR="/opt/etc/quictt"
+PID_FILE="/opt/var/run/quictt-server.pid"
+LOG_FILE="/opt/var/log/quictt-server.log"
+ARGS="-config-dir $CONF_DIR"
+
+if [ -f "$CONF_DIR/env" ]; then
+    # shellcheck disable=SC1090
+    . "$CONF_DIR/env"
+fi
+
+# Automatically cap Go heap on low-RAM routers (< 256 MB RAM, e.g. 128 MB MIPS devices)
+if [ -z "${GOMEMLIMIT:-}" ] && [ -r /proc/meminfo ]; then
+    MEM_KB=$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null)
+    if [ -n "$MEM_KB" ] && [ "$MEM_KB" -lt 262144 ] 2>/dev/null; then
+        export GOMEMLIMIT="28MiB"
+    fi
+fi
+
+is_running() {
+    if [ -f "$PID_FILE" ]; then
+        pid=$(cat "$PID_FILE" 2>/dev/null)
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            return 0
+        fi
+    fi
+    pidof "$PROCS" >/dev/null 2>&1
+}
+
+start() {
+    [ "$ENABLED" = "yes" ] || return 0
+    if is_running; then
+        echo "$PROCS is already running"
+        return 0
+    fi
+    mkdir -p /opt/var/run /opt/var/log "$CONF_DIR"
+    echo "Starting $PROCS..."
+    if command -v start-stop-daemon >/dev/null 2>&1; then
+        # shellcheck disable=SC2086
+        start-stop-daemon -S -b -m -p "$PID_FILE" -x "$BIN" -- $ARGS >>"$LOG_FILE" 2>&1
+    else
+        # shellcheck disable=SC2086
+        nohup "$BIN" $ARGS >>"$LOG_FILE" 2>&1 &
+        echo $! >"$PID_FILE"
+    fi
+    sleep 1
+    if [ -x /opt/etc/ndm/netfilter.d/100-quictt.sh ]; then
+        type=iptables /opt/etc/ndm/netfilter.d/100-quictt.sh >/dev/null 2>&1 || true
+    fi
+}
+
+stop() {
+    echo "Stopping $PROCS..."
+    if [ -f "$PID_FILE" ]; then
+        pid=$(cat "$PID_FILE" 2>/dev/null)
+        if [ -n "$pid" ]; then
+            kill "$pid" 2>/dev/null || true
+            sleep 1
+            kill -9 "$pid" 2>/dev/null || true
+        fi
+        rm -f "$PID_FILE"
+    fi
+    killall "$PROCS" 2>/dev/null || true
+}
+
+status() {
+    if is_running; then
+        echo "$PROCS is running"
+    else
+        echo "$PROCS is stopped"
+        return 1
+    fi
+}
+
+case "${1:-}" in
+    start) start ;;
+    stop) stop ;;
+    restart) stop; sleep 1; start ;;
+    status) status ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac
