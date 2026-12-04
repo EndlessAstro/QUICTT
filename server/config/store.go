@@ -246,6 +246,19 @@ func (s *Store) UpdateNetwork(publicHost, tag string, mtu int) error {
 	return s.saveLocked()
 }
 
+// SetListenAddresses overrides ListenAddr and/or WebUIAddr when non-empty.
+func (s *Store) SetListenAddresses(listenAddr, webUIAddr string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if strings.TrimSpace(listenAddr) != "" {
+		s.cfg.ListenAddr = strings.TrimSpace(listenAddr)
+	}
+	if strings.TrimSpace(webUIAddr) != "" {
+		s.cfg.WebUIAddr = strings.TrimSpace(webUIAddr)
+	}
+	return s.saveLocked()
+}
+
 // AddClient creates a new client record with a unique token and IP in SubnetCIDR.
 func (s *Store) AddClient(name string, expiresAt int64) (ClientRecord, error) {
 	s.mu.Lock()
