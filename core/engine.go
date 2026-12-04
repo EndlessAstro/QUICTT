@@ -1,0 +1,461 @@
+package core
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/EndlessAstro/QUICTT/core/obfs"
+	"github.com/EndlessAstro/QUICTT/core/protocol"
+	"github.com/EndlessAstro/QUICTT/core/transport"
+)
+
+// EngineState describes the lifecycle state of ClientEngine.
+type EngineState string
+
+const (
+	StateStopped      EngineState = "stopped"
+	StateConnecting   EngineState = "connecting"
+	StateConnected    EngineState = "connected"
+	StateReconnecting EngineState = "reconnecting"
+	StateError        EngineState = "error"
+)
+
+// EngineStats holds aggregate telemetry for Android UI / CLI diagnostics.
+type EngineStats struct {
+	State           EngineState    `json:"state"`
+	ConfiguredMode  transport.Mode `json:"configured_mode"`
+	ActiveTransport transport.Mode `json:"active_transport"`
+	AssignedIP      string         `json:"assigned_ip"`
+	TxBytes         uint64         `json:"tx_bytes"`
+	RxBytes         uint64         `json:"rx_bytes"`
+	StreamCount     int            `json:"stream_count"`
+	HealthyStreams  int            `json:"healthy_streams"`
+	ConnectedSince  int64          `json:"connected_since_unix"`
+}
+
+// StreamDialFunc allows tests or custom relays to override how raw packet connections
+// are established per stream slot.
+type StreamDialFunc func(ctx context.Context, streamID int, mode transport.Mode, remoteAddr *net.UDPAddr, obfsKey []byte) (net.PacketConn, io.Closer, error)
+
+// EngineConfig configures a ClientEngine instance.
+type EngineConfig struct {
+	Profile       protocol.Profile
+	DeviceID      string
+	TurnProvider  transport.TurnCredentialsProvider
+	OnDownlink    func([]byte)
+	OnStateChange func(EngineState)
+	OnLog         func(string)
+	DialStreamFn  StreamDialFunc
+}
+
+// ClientEngine manages QUICTT sessions, obfuscation, multi-stream TURN pooling,
+// comfort-noise keepalive, and mode switching.
+type ClientEngine struct {
+	cfg     EngineConfig
+	modes   *transport.ModeManager
+	pool    *transport.Pool
+	gate    *transport.AllocateGate
+	tlsConf *tls.Config
+	obfsKey []byte
+
+	mu             sync.Mutex
+	state          EngineState
+	runCtx         context.Context
+	runCancel      context.CancelFunc
+	sessions       []*transport.Session
+	assignedCfg    protocol.AuthResponse
+	connectedSince int64
+	screenOff      atomic.Bool
+	txBytes        atomic.Uint64
+	rxBytes        atomic.Uint64
+}
+
+// NewClientEngine validates cfg and initializes a stopped ClientEngine.
+func NewClientEngine(cfg EngineConfig) (*ClientEngine, error) {
+	cfg.Profile.ApplyDefaults()
+	if err := cfg.Profile.Validate(); err != nil {
+		return nil, err
+	}
+	obfsKey, err := cfg.Profile.ObfsKeyBytes()
+	if err != nil {
+		return nil, err
+	}
+	tlsConf, err := transport.ClientTLSConfig(cfg.Profile.CertPin)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.DeviceID == "" {
+		cfg.DeviceID = "quictt-device"
+	}
+
+	return &ClientEngine{
+		cfg:     cfg,
+		modes:   transport.NewModeManager(transport.Mode(cfg.Profile.Mode)),
+		pool:    transport.NewPool(2 * time.Minute),
+		gate:    transport.NewAllocateGate(200 * time.Millisecond),
+		tlsConf: tlsConf,
+		obfsKey: obfsKey,
+		state:   StateStopped,
+	}, nil
+}
+
+func (e *ClientEngine) setState(st EngineState) {
+	e.mu.Lock()
+	e.state = st
+	cb := e.cfg.OnStateChange
+	e.mu.Unlock()
+	if cb != nil {
+		cb(st)
+	}
+}
+
+func (e *ClientEngine) logf(format string, args ...any) {
+	if e.cfg.OnLog != nil {
+		e.cfg.OnLog(fmt.Sprintf(format, args...))
+	}
+}
+
+// Start connects the engine using the configured mode and starts liveness monitoring.
+func (e *ClientEngine) Start(ctx context.Context) error {
+	e.mu.Lock()
+	if e.runCancel != nil {
+		e.mu.Unlock()
+		return errors.New("core: engine already started")
+	}
+	runCtx, runCancel := context.WithCancel(ctx)
+	e.runCtx = runCtx
+	e.runCancel = runCancel
+	e.mu.Unlock()
+
+	e.setState(StateConnecting)
+
+	if err := e.connectActiveTransport(runCtx); err != nil {
+		e.setState(StateError)
+		_ = e.Stop()
+		return err
+	}
+
+	go e.livenessLoop(runCtx)
+	return nil
+}
+
+func (e *ClientEngine) connectActiveTransport(ctx context.Context) error {
+	remoteAddr, err := net.ResolveUDPAddr("udp", fmt.Sprintf("%s:%d", e.cfg.Profile.Host, e.cfg.Profile.Port))
+	if err != nil {
+		return fmt.Errorf("resolve server %s:%d: %w", e.cfg.Profile.Host, e.cfg.Profile.Port, err)
+	}
+
+	active := e.modes.ActiveTransport()
+	streamCount := 1
+	if active == transport.ModeTurn {
+		streamCount = e.cfg.Profile.TurnStreams
+		if streamCount <= 0 {
+			streamCount = protocol.DefaultTurnStreams
+		}
+	}
+
+	var creds transport.TurnCredentials
+	if active == transport.ModeTurn && e.cfg.DialStreamFn == nil {
+		if e.cfg.TurnProvider == nil {
+			return errors.New("core: TurnProvider is required for TURN mode")
+		}
+		creds, err = e.cfg.TurnProvider.GetCredentials(ctx)
+		if err != nil {
+			return fmt.Errorf("get TURN credentials: %w", err)
+		}
+		if len(creds.URLs) == 0 {
+			return errors.New("core: TurnProvider returned zero TURN URLs")
+		}
+	}
+
+	var newSessions []*transport.Session
+	var senders []transport.StreamSender
+
+	for i := 0; i < streamCount; i++ {
+		sess, err := e.dialOneStream(ctx, i+1, active, remoteAddr, creds)
+		if err != nil {
+			// Close previously opened streams if partial failure during initial connect.
+			if len(newSessions) == 0 && i == streamCount-1 {
+				return err
+			}
+			e.logf("[STREAM #%d] initial connect failed: %v", i+1, err)
+			continue
+		}
+		newSessions = append(newSessions, sess)
+		senders = append(senders, sess)
+		e.startSessionReceiver(ctx, sess, active, remoteAddr, creds)
+	}
+
+	if len(newSessions) == 0 {
+		return errors.New("core: failed to establish any QUICTT stream")
+	}
+
+	e.mu.Lock()
+	oldSessions := e.sessions
+	e.sessions = newSessions
+	e.assignedCfg = newSessions[0].AuthConfig()
+	if e.connectedSince == 0 {
+		e.connectedSince = time.Now().Unix()
+	}
+	e.mu.Unlock()
+
+	e.pool.SetStreams(senders)
+	for _, old := range oldSessions {
+		_ = old.Close()
+	}
+
+	e.setState(StateConnected)
+	e.logf("[ENGINE] connected mode=%s streams=%d ip=%s", active, len(newSessions), e.assignedCfg.AssignedIP)
+	return nil
+}
+
+func (e *ClientEngine) dialOneStream(
+	ctx context.Context,
+	streamID int,
+	active transport.Mode,
+	remoteAddr *net.UDPAddr,
+	creds transport.TurnCredentials,
+) (*transport.Session, error) {
+	var pktConn net.PacketConn
+	var closer io.Closer
+	var err error
+
+	if e.cfg.DialStreamFn != nil {
+		pktConn, closer, err = e.cfg.DialStreamFn(ctx, streamID, active, remoteAddr, e.obfsKey)
+		if err != nil {
+			return nil, err
+		}
+	} else if active == transport.ModeTurn {
+		turnAddr := creds.URLs[(streamID-1)%len(creds.URLs)]
+		relay, relayCloser, dialErr := transport.DialTURNRelay(ctx, turnAddr, creds, remoteAddr, e.gate)
+		if dialErr != nil {
+			return nil, dialErr
+		}
+		ssrc := randomUint32()
+		rtpConn, wrapErr := obfs.WrapRTPPacketConn(relay, ssrc, 111, e.obfsKey)
+		if wrapErr != nil {
+			_ = relayCloser.Close()
+			return nil, wrapErr
+		}
+		pktConn = rtpConn
+		closer = relayCloser
+	} else {
+		rawUDP, listenErr := net.ListenPacket("udp", ":0")
+		if listenErr != nil {
+			return nil, fmt.Errorf("listen udp: %w", listenErr)
+		}
+		directConn, wrapErr := obfs.WrapDirectPacketConn(rawUDP, e.obfsKey)
+		if wrapErr != nil {
+			_ = rawUDP.Close()
+			return nil, wrapErr
+		}
+		_ = directConn.SendHandshakeJunk(remoteAddr, 3)
+		pktConn = directConn
+		closer = rawUDP
+	}
+
+	authReq := protocol.AuthRequest{
+		DeviceID:  e.cfg.DeviceID,
+		Token:     e.cfg.Profile.Token,
+		ClientMTU: e.cfg.Profile.MTU,
+		Mode:      string(active),
+	}
+	return transport.DialSession(ctx, streamID, pktConn, closer, remoteAddr, e.tlsConf, authReq)
+}
+
+func (e *ClientEngine) startSessionReceiver(
+	ctx context.Context,
+	sess *transport.Session,
+	active transport.Mode,
+	remoteAddr *net.UDPAddr,
+	creds transport.TurnCredentials,
+) {
+	go func() {
+		err := sess.ReceiveLoop(ctx, func(pkt []byte) {
+			e.rxBytes.Add(uint64(len(pkt)))
+			if e.cfg.OnDownlink != nil {
+				e.cfg.OnDownlink(pkt)
+			}
+		})
+		if err != nil && ctx.Err() == nil {
+			e.logf("[STREAM #%d] receive ended: %v", sess.ID(), err)
+			e.reconnectSlot(ctx, sess.ID(), active, remoteAddr, creds)
+		}
+	}()
+}
+
+func (e *ClientEngine) reconnectSlot(
+	ctx context.Context,
+	streamID int,
+	active transport.Mode,
+	remoteAddr *net.UDPAddr,
+	creds transport.TurnCredentials,
+) {
+	if ctx.Err() != nil {
+		return
+	}
+	// Only reconnect if this slot is still part of the active transport.
+	if e.modes.ActiveTransport() != active {
+		return
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	replacement, err := e.dialOneStream(dialCtx, streamID, active, remoteAddr, creds)
+	if err != nil {
+		e.logf("[STREAM #%d] reconnect failed: %v", streamID, err)
+		return
+	}
+
+	e.mu.Lock()
+	replaced := false
+	for i, s := range e.sessions {
+		if s.ID() == streamID {
+			_ = s.Close()
+			e.sessions[i] = replacement
+			replaced = true
+			break
+		}
+	}
+	e.mu.Unlock()
+
+	if !replaced {
+		_ = replacement.Close()
+		return
+	}
+	e.pool.AddOrReplaceStream(replacement)
+	e.startSessionReceiver(ctx, replacement, active, remoteAddr, creds)
+	e.logf("[STREAM #%d] reconnected cleanly", streamID)
+}
+
+func (e *ClientEngine) livenessLoop(ctx context.Context) {
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			screenOff := e.screenOff.Load()
+			e.mu.Lock()
+			list := append([]*transport.Session(nil), e.sessions...)
+			e.mu.Unlock()
+
+			for _, sess := range list {
+				dec := sess.TickLiveness(now, screenOff)
+				if dec.Dead {
+					e.logf("[STREAM #%d] silent for %s -> replacing", sess.ID(), dec.SilentFor.Round(time.Second))
+					_ = sess.Close()
+				}
+			}
+		}
+	}
+}
+
+// SendUplink routes an outbound TUN IP packet through the best healthy stream in the pool.
+func (e *ClientEngine) SendUplink(ipPacket []byte) error {
+	if err := e.pool.SendIPPacket(ipPacket); err != nil {
+		return err
+	}
+	e.txBytes.Add(uint64(len(ipPacket)))
+	return nil
+}
+
+// SetMode switches between manual ModeDirect, manual ModeTurn, or opt-in ModeAuto.
+func (e *ClientEngine) SetMode(mode transport.Mode) error {
+	_, changed := e.modes.SetConfiguredMode(mode)
+	e.mu.Lock()
+	ctx := e.runCtx
+	e.mu.Unlock()
+
+	if changed && ctx != nil && ctx.Err() == nil {
+		e.setState(StateReconnecting)
+		return e.connectActiveTransport(ctx)
+	}
+	return nil
+}
+
+// SetScreenOff notifies the liveness planner whether the device screen is off (Android Doze hint).
+func (e *ClientEngine) SetScreenOff(off bool) {
+	e.screenOff.Store(off)
+}
+
+// AssignedConfig returns the virtual IP/DNS/MTU assigned during the AUTH_OK handshake.
+func (e *ClientEngine) AssignedConfig() protocol.AuthResponse {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.assignedCfg
+}
+
+// Diagnostics returns live per-stream state and RTT metrics.
+func (e *ClientEngine) Diagnostics() []transport.StreamInfo {
+	return e.pool.Diagnostics()
+}
+
+// Stats returns aggregate engine statistics.
+func (e *ClientEngine) Stats() EngineStats {
+	diags := e.pool.Diagnostics()
+	healthy := 0
+	for _, d := range diags {
+		if d.State == transport.StreamHealthy {
+			healthy++
+		}
+	}
+	e.mu.Lock()
+	st := e.state
+	ip := e.assignedCfg.AssignedIP
+	since := e.connectedSince
+	e.mu.Unlock()
+
+	return EngineStats{
+		State:           st,
+		ConfiguredMode:  e.modes.ConfiguredMode(),
+		ActiveTransport: e.modes.ActiveTransport(),
+		AssignedIP:      ip,
+		TxBytes:         e.txBytes.Load(),
+		RxBytes:         e.rxBytes.Load(),
+		StreamCount:     len(diags),
+		HealthyStreams:  healthy,
+		ConnectedSince:  since,
+	}
+}
+
+// Stop terminates all sessions and background goroutines cleanly.
+func (e *ClientEngine) Stop() error {
+	e.mu.Lock()
+	cancel := e.runCancel
+	e.runCancel = nil
+	e.runCtx = nil
+	sessions := e.sessions
+	e.sessions = nil
+	e.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	var firstErr error
+	for _, s := range sessions {
+		if err := s.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	e.pool.SetStreams(nil)
+	e.setState(StateStopped)
+	return firstErr
+}
+
+func randomUint32() uint32 {
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	return binary.BigEndian.Uint32(b[:])
+}
