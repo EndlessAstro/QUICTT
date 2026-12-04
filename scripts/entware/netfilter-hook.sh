@@ -3,7 +3,7 @@
 # Idempotent Netfilter hook for Netcraze/Keenetic NDMS.
 # Restores NAT, forwarding, and TCP MSS clamping whenever firmware reloads iptables.
 
-[ "$type" = "ip6tables" ] && exit 0
+[ "${type:-}" = "ip6tables" ] && exit 0
 
 SUBNET="10.77.0.0/24"
 IFACE_GLOB="opkgtun+"
@@ -16,7 +16,7 @@ fi
 
 command -v iptables >/dev/null 2>&1 || exit 0
 
-# Ensure MASQUERADE for QUICTT VPN clients going out to WAN or other tunnels (e.g. firc/VLESS)
+# Ensure MASQUERADE for QUICTT VPN clients egressing to WAN or policy-routed interfaces
 iptables -t nat -C POSTROUTING -s "$SUBNET" -j MASQUERADE 2>/dev/null || \
     iptables -t nat -A POSTROUTING -s "$SUBNET" -j MASQUERADE
 

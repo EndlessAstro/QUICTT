@@ -55,14 +55,14 @@ type reverseFlowEntry struct {
 
 // Server runs the QUICTT dual-mode listener and routes IP packets between QUIC clients and a TUN device.
 type Server struct {
-	store         *config.Store
-	tunDev        tun.Device
-	version       string
-	serverIP4     [4]byte
-	dual          *obfs.DualConn
-	tr            *quic.Transport
-	ln            *quic.Listener
-	listenAddr    *net.UDPAddr
+	store      *config.Store
+	tunDev     tun.Device
+	version    string
+	serverIP4  [4]byte
+	dual       *obfs.DualConn
+	tr         *quic.Transport
+	ln         *quic.Listener
+	listenAddr *net.UDPAddr
 
 	mu           sync.RWMutex
 	clientsByIP  map[[4]byte]*clientSlot

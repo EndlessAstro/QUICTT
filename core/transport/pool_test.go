@@ -16,11 +16,11 @@ type mockSender struct {
 	lastPacket []byte
 }
 
-func (m *mockSender) ID() int              { return m.id }
-func (m *mockSender) State() StreamState   { return m.state }
-func (m *mockSender) Score() float64       { return m.score }
-func (m *mockSender) RTTMillis() float64   { return m.rttMs }
-func (m *mockSender) Misses() int          { return m.misses }
+func (m *mockSender) ID() int            { return m.id }
+func (m *mockSender) State() StreamState { return m.state }
+func (m *mockSender) Score() float64     { return m.score }
+func (m *mockSender) RTTMillis() float64 { return m.rttMs }
+func (m *mockSender) Misses() int        { return m.misses }
 func (m *mockSender) SendIPPacket(p []byte) error {
 	m.sentCount++
 	m.lastPacket = append([]byte(nil), p...)

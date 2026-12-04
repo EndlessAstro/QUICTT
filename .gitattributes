@@ -1,0 +1,11 @@
+* text=auto
+
+*.sh eol=lf
+S99quictt eol=lf
+*.go eol=lf
+*.mod eol=lf
+*.sum eol=lf
+*.yml eol=lf
+*.yaml eol=lf
+*.md eol=lf
+*.json eol=lf

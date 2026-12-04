@@ -83,7 +83,11 @@ log "Detected architecture: $ARCH ($BIN_NAME)"
 
 mkdir -p "$TMP_DIR" "$CONF_DIR" /opt/etc/init.d /opt/etc/ndm/netfilter.d
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd || echo "")
+if SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd); then
+    :
+else
+    SCRIPT_DIR=""
+fi
 
 if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/$BIN_NAME" ]; then
     log "Using local binary: $SCRIPT_DIR/$BIN_NAME"
@@ -141,7 +145,7 @@ echo "=========================================================="
 echo "  Binary:   $BIN_PATH"
 echo "  Config:   $CONF_DIR/config.json"
 echo "  Service:  $INIT_PATH {start|stop|restart|status}"
-echo "  firc tip: firc -> Netfilter -> LAN interfaces -> Add -> QUICTT"
+echo "  NDMS tag: QUICTT (registered on allocated OpkgTun interface)"
 if [ -n "$FIRST_URI" ]; then
     echo ""
     printf '%s\n' "$FIRST_URI"

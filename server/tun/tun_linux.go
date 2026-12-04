@@ -82,7 +82,7 @@ func configureLinuxInterface(name string, cfg Config) error {
 	return nil
 }
 
-func (d *linuxDevice) Name() string                  { return d.name }
-func (d *linuxDevice) ReadPacket(b []byte) (int, error) { return d.file.Read(b) }
+func (d *linuxDevice) Name() string                      { return d.name }
+func (d *linuxDevice) ReadPacket(b []byte) (int, error)  { return d.file.Read(b) }
 func (d *linuxDevice) WritePacket(p []byte) (int, error) { return d.file.Write(p) }
-func (d *linuxDevice) Close() error                  { return d.file.Close() }
+func (d *linuxDevice) Close() error                      { return d.file.Close() }

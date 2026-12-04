@@ -10,7 +10,7 @@ LOG_FILE="/opt/var/log/quictt-server.log"
 ARGS="-config-dir $CONF_DIR"
 
 if [ -f "$CONF_DIR/env" ]; then
-    # shellcheck disable=SC1090
+    # shellcheck disable=SC1090,SC1091
     . "$CONF_DIR/env"
 fi
 

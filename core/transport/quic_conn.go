@@ -152,14 +152,14 @@ func DialSession(
 	}
 }
 
-func (s *Session) ID() int                             { return s.id }
-func (s *Session) AuthConfig() protocol.AuthResponse   { return s.authResp }
-func (s *Session) Planner() *liveness.Planner          { return s.planner }
-func (s *Session) RTTMillis() float64                  { return s.planner.EWMARTTMillis() }
-func (s *Session) Misses() int                         { return s.planner.ConsecutiveMisses() }
-func (s *Session) Score() float64                      { return s.planner.Score() }
-func (s *Session) TxBytes() uint64                     { return s.txBytes.Load() }
-func (s *Session) RxBytes() uint64                     { return s.rxBytes.Load() }
+func (s *Session) ID() int                           { return s.id }
+func (s *Session) AuthConfig() protocol.AuthResponse { return s.authResp }
+func (s *Session) Planner() *liveness.Planner        { return s.planner }
+func (s *Session) RTTMillis() float64                { return s.planner.EWMARTTMillis() }
+func (s *Session) Misses() int                       { return s.planner.ConsecutiveMisses() }
+func (s *Session) Score() float64                    { return s.planner.Score() }
+func (s *Session) TxBytes() uint64                   { return s.txBytes.Load() }
+func (s *Session) RxBytes() uint64                   { return s.rxBytes.Load() }
 
 func (s *Session) State() StreamState {
 	s.stateMu.RLock()

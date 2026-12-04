@@ -23,12 +23,12 @@ const (
 // ModeManager controls manual Direct/TURN locking and opt-in Autopilot transitions
 // with hysteresis to avoid flapping on jittery mobile links.
 type ModeManager struct {
-	mu               sync.Mutex
-	configuredMode   Mode
-	activeTransport  Mode // always ModeDirect or ModeTurn
-	directFailures   int
-	directSuccesses  int
-	lastDirectProbe  time.Time
+	mu              sync.Mutex
+	configuredMode  Mode
+	activeTransport Mode // always ModeDirect or ModeTurn
+	directFailures  int
+	directSuccesses int
+	lastDirectProbe time.Time
 }
 
 // NewModeManager creates a ModeManager for the initial configured mode.
