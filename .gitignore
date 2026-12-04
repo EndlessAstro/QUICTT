@@ -1,0 +1,40 @@
+# Secrets & local configs
+.env
+.env.*
+*.key
+*.pem
+*.crt
+*.p12
+*.jks
+*.keystore
+config.local.*
+secrets/
+local.properties
+
+# Go builds & coverage
+bin/
+dist/
+*.exe
+*.out
+*.aar
+*.jar
+coverage.*
+
+# Web UI / Node
+webui/node_modules/
+webui/build/
+webui/.svelte-kit/
+webui/dist/
+
+# Android / Gradle / IDE
+android/.gradle/
+android/build/
+android/app/build/
+*.apk
+*.aab
+.idea/
+*.iml
+
+# OS clutter
+.DS_Store
+Thumbs.db

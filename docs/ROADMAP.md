@@ -1,0 +1,208 @@
+# QUICTT Implementation Plan (Roadmap)
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` (recommended) or `superpowers:executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Also read `AGENTS.md` and `docs/STATUS.md` before starting any phase.
+
+**Goal:** Построить полностью рабочий, отказоустойчивый open-source VPN-стек **QUICTT** на базе **QUIC (RFC 9221 Datagrams)** и **TURN**, включающий общее Go-ядро (`core/`), сервер под **Netcraze Ultra NC-1812 (Entware)** и VPS (`server/`), встроенный Web UI на Svelte (`webui/`), собственное Android-приложение (`android/`), а также автосборку в **GitHub Actions** и однострочный установщик (`scripts/`).
+
+**Architecture:** Трёхуровневая архитектура: 1) общее Go-ядро (`core/`) с обфускацией, QUIC-датаграммами, двусторонним шумовым liveness и RTT-пулом из 4–8 потоков поверх абстракции `TurnCredentialsProvider`; 2) сервер (`server/` + `webui/`) с авторегистрацией `OpkgTunX` (тег `QUICTT`) в Netcraze RCI для перехвата в `firc` и устойчивостью к перезаписи `netfilter`; 3) нативный Android-клиент (Kotlin + Compose + `gomobile` `.aar`) с ручным переключением режимов (`direct` / `turn`) и отключаемым `Автопилотом`.
+
+**Tech Stack:** Go 1.24+, `github.com/quic-go/quic-go`, `github.com/pion/turn`, Svelte + Vite (`go:embed`), Kotlin + Jetpack Compose (Material 3) + `gomobile`, GitHub Actions, Entware `opkg` / BusyBox `sh`.
+
+**Spec:** [`docs/ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/PROTOCOL.md`](PROTOCOL.md)
+
+---
+
+## Global Constraints
+
+- Версия языка Go: `1.24+` (единый `go.mod` в корне или мультимодульная структура с `core/` и `server/`).
+- Порты по умолчанию: UDP туннель `56000`, Web UI `2223` (не пересекается с `awg-manager` на `2222` и `firc` на `666`).
+- Подсеть туннеля по умолчанию: `10.77.0.0/24` (сервер `10.77.0.1`, клиенты с `10.77.0.2`), TUN MTU по умолчанию `1280` (диапазон `1180..1400`).
+- Системный тег интерфейса в Netcraze по умолчанию: `QUICTT` (настраивается в Web UI; слот `OpkgTunX` определяется динамически).
+- Кросс-компиляция сервера: `linux/arm64` (Netcraze NC-1812), `linux/armv7`, `linux/mipsel` (`GOMIPS=softfloat`), `linux/amd64` (VPS), с поддержкой `GOMEMLIMIT`.
+- Изоляция провайдеров: `TurnCredentialsProvider` в `core/` и Android не содержит хардкода закрытых API или обходов капч; поддерживаются стандартный `turn://` (RFC 5766) и внешние GPLv3-провайдеры.
+- Приватность: в коде, тестах и примерах запрещены реальные IP, домены, MAC-адреса, пароли и серийные номера (использовать `203.0.113.10`, `myrouter.netcraze.pro`).
+
+---
+
+## Review Focus
+
+1. **Пробуждение Android из Doze (> 5 сек между тиками):** без защиты `freezeGap` все потоки ошибочно считаются мёртвыми и массово переподключаются; ожидается выдача `livenessWakeWindow = 5s` и мгновенная отправка `0x02` probe (тест в Task 1.3).
+2. **Перезапись правил файрвола прошивкой Netcraze при переподключении WAN:** без хука `/opt/etc/ndm/netfilter.d/` интерфейс перестаёт пропускать трафик в `firc`; ожидается идемпотентное восстановление цепочек `QUICTT_` (тест в Task 2.3).
+3. **Активное сканирование порта `56000` (DPI / сканеры РКН):** пакеты с неверным `obfs_key` или мусорные UDP-пакеты обязаны отбрасываться с **0 байтами ответа** (тест в Task 1.1).
+4. **Конфликт индексов `OpkgTun` с `awg-manager`:** если `OpkgTun0` уже занят, сервер обязан выбрать первый свободный слот и не перезаписать чужой интерфейс (тест в Task 2.2).
+5. **Деградация 1 из N TURN-потоков (причина зависания фото/ГС Telegram и YouTube):** при росте потерь/RTT на одном потоке закреплённые 5-tuple соединения обязаны мгновенно мигрировать на лучший здоровый поток без обрыва VPN (тест в Task 1.4).
+
+---
+
+## Phase 1: Ядро протокола QUICTT (`core/`)
+
+**File Map:**
+- `go.mod`, `core/protocol/frames.go`, `core/protocol/uri.go`
+- `core/obfs/direct.go`, `core/obfs/rtp.go`
+- `core/liveness/planner.go`
+- `core/transport/quic_conn.go`, `core/transport/pool.go`, `core/transport/turn_provider.go`, `core/transport/mode_manager.go`
+- `core/engine.go`
+
+### Task 1.1: Обфускация пакетов и защита от активного зондирования
+**Files:**
+- Create: `go.mod`, `core/obfs/direct.go`, `core/obfs/rtp.go`
+- Test: `core/obfs/obfs_test.go`
+
+**Interfaces:**
+- Produces: `WrapDirectPacketConn(pc net.PacketConn, obfsKey []byte) net.PacketConn`, `WrapRTPPacketConn(pc net.PacketConn, ssrc uint32, pt uint8, obfsKey []byte) net.PacketConn`
+
+- [ ] **Step 1: Write failing tests** — `TestDirectObfsRoundTrip`, `TestDirectObfsSilentDropOnGarbageAndWrongKey` (проверяет, что битый пакет / чужой ключ отбрасывается внутри `ReadFrom` и не отправляет ни одного байта в ответ на `WriteTo`), `TestRTPObfsHeaderFormat` (проверяет `V=2`, `PT=111`, монотонный `Seq` и `SSRC`).
+- [ ] **Step 2: Run test to verify failure** — `go test ./core/obfs/...` -> FAIL (packages not defined).
+- [ ] **Step 3: Implement `core/obfs/direct.go` and `core/obfs/rtp.go`** — HKDF-SHA256 вывод `K_obfs`, `ChaCha20-Poly1305` с 12-байтным nonce для `direct`, 12-байтный RTP-заголовок + быстрый XOR-стрим для `turn`, отправка 2–4 junk-пакетов при старте `direct`.
+- [ ] **Step 4: Run tests and verify pass** — `go test -v ./core/obfs/...` -> PASS.
+- [ ] **Step 5: Commit** — `git commit -m "feat(core): add direct stealth and RTP packet obfuscation"`
+
+### Task 1.2: Кодек протокола, RFC 9221 дейтаграммы и `quictt://` URI
+**Files:**
+- Create: `core/protocol/frames.go`, `core/protocol/uri.go`
+- Test: `core/protocol/protocol_test.go`
+
+**Interfaces:**
+- Produces: `Profile`, `EncodeURI(Profile) (string, error)`, `DecodeURI(string) (Profile, error)`, `WriteControlFrame(io.Writer, any) error`, `ReadControlFrame(io.Reader, any) error`, константы `FrameIPPacket = 0x01`, `FrameNoisePing = 0x02`, `FrameNoisePong = 0x03`, `FramePathProbe = 0x04`.
+
+- [ ] **Step 1: Write failing tests** — round-trip для `quictt://` (с доменом `myrouter.netcraze.pro` и IP `203.0.113.10`), валидация `MTU` (`1180..1400`), проверка сериализации JSON-кадров `Stream 0` с 4-байтной длиной и ограничением `64 KiB`.
+- [ ] **Step 2: Run test to verify failure** — `go test ./core/protocol/...` -> FAIL.
+- [ ] **Step 3: Implement `frames.go` and `uri.go`** — структуры `AuthRequest`, `AuthResponse`, `DeniedResponse`, `PingMessage`, `PongMessage`, `Profile` и кодирование/декодирование `quictt://`.
+- [ ] **Step 4: Run tests and verify pass** — `go test -v ./core/protocol/...` -> PASS.
+- [ ] **Step 5: Commit** — `git commit -m "feat(core): define QUICTT v1 control frames and profile URI codec"`
+
+### Task 1.3: Планировщик «комфортного шума» и защита от Doze
+**Files:**
+- Create: `core/liveness/planner.go`
+- Test: `core/liveness/planner_test.go`
+
+**Interfaces:**
+- Produces: `Planner` с методом `Step(now time.Time, screenOff bool) Decision{SendNoise bool, Dead bool, Woke bool}`, `NoteRx(now time.Time)`, `NotePong(now time.Time, rtt time.Duration)`.
+
+- [ ] **Step 1: Write failing tests** — проверка интервалов шума (`8..14s` при активном экране, `20..30s` в сне), порога смерти (`15s` / `45s`) и **Review Focus #1**: скачок времени на `+120s` (Doze) не должен сразу убивать поток, а должен ставить `Woke=true`, `SendNoise=true` и давать окно `5s` на ответ `0x03`.
+- [ ] **Step 2: Run test to verify failure** — `go test ./core/liveness/...` -> FAIL.
+- [ ] **Step 3: Implement `core/liveness/planner.go`** — детерминированная машина состояний с инжектируемым `rand`/`clock` для 100% воспроизводимых тестов.
+- [ ] **Step 4: Run tests and verify pass** — `go test -v ./core/liveness/...` -> PASS.
+- [ ] **Step 5: Commit** — `git commit -m "feat(core): add Doze-aware comfort-noise liveness planner"`
+
+### Task 1.4: QUIC-сессия, TURN-пул (`pion/turn`), 5-tuple flow pinning и RTT-рейтинг
+**Files:**
+- Create: `core/transport/turn_provider.go`, `core/transport/quic_conn.go`, `core/transport/pool.go`
+- Test: `core/transport/pool_test.go`
+
+**Interfaces:**
+- Consumes: `core/obfs`, `core/protocol`, `core/liveness`
+- Produces: `TurnCredentials`, `TurnCredentialsProvider` interface (`GetCredentials(ctx context.Context) (TurnCredentials, error)`), `StandardTurnProvider` (`turn://`), `StreamPool`, `FlowKey` 5-tuple парсер IPv4/IPv6.
+
+- [ ] **Step 1: Write failing tests** — выбор лучшего потока по EWMA RTT, привязка 5-tuple к одному потоку при стабильной работе и **Review Focus #5**: мгновенная миграция flow на запасной поток при переходе текущего потока в `DEGRADED`/`DEAD`, а также глобальный лимит `allocateGate >= 200ms`.
+- [ ] **Step 2: Run test to verify failure** — `go test ./core/transport/...` -> FAIL.
+- [ ] **Step 3: Implement `turn_provider.go`, `quic_conn.go`, `pool.go`** — `quic.Transport` с `EnableDatagrams: true`, ALPN `quictt/1`, проверкой `cert_pin`, пулом из 4–8 потоков и горутиной шумовых `0x02`/`0x03` дейтаграмм.
+- [ ] **Step 4: Run tests and verify pass** — `go test -v ./core/transport/...` -> PASS.
+- [ ] **Step 5: Commit** — `git commit -m "feat(core): implement QUIC datagram transport and RTT-scored TURN pool"`
+
+### Task 1.5: Менеджер режимов (`direct`, `turn`, `auto`) и сквозной интеграционный тест
+**Files:**
+- Create: `core/transport/mode_manager.go`, `core/engine.go`
+- Test: `core/engine_e2e_test.go`
+
+**Interfaces:**
+- Consumes: `core/transport`, `core/protocol`
+- Produces: `ClientEngine`, `ModeDirect`, `ModeTurn`, `ModeAuto` (опция автопилота, по умолчанию выключена — выбирается пользователем).
+
+- [ ] **Step 1: Write failing e2e test** — локальный loopback-сервер + клиент обмениваются IP-пакетами через `direct` и через mock TURN-релей, проверяется ручное переключение режимов и падение 1 потока в пуле без потери передаваемых данных.
+- [ ] **Step 2: Run test to verify failure** — `go test -v ./core -run TestEngineE2E` -> FAIL.
+- [ ] **Step 3: Implement `mode_manager.go` and `engine.go`** — жизненный цикл клиента, статистика RX/TX и состояние потоков для Android/CLI.
+- [ ] **Step 4: Run full `core/` test suite** — `go test -race ./core/...` -> PASS.
+- [ ] **Step 5: Commit** — `git commit -m "feat(core): add mode manager and end-to-end QUICTT engine tests"`
+
+---
+
+## Phase 2: Сервер под Netcraze / Entware и VPS (`server/` + `scripts/`)
+
+**File Map:**
+- `cmd/quictt-server/main.go`
+- `server/config/store.go`, `server/tun/tun_linux.go`, `server/ndms/rci.go`, `server/daemon/server.go`
+- `scripts/entware/install.sh`, `scripts/entware/uninstall.sh`, `scripts/entware/S99quictt`, `scripts/entware/netfilter-hook.sh`
+
+### Task 2.1: Многопользовательский TUN-сервер, база клиентов и счётчики трафика
+**Files:**
+- Create: `server/config/store.go`, `server/tun/tun_linux.go`, `server/daemon/server.go`, `cmd/quictt-server/main.go`
+- Test: `server/config/store_test.go`, `server/daemon/auth_test.go`
+
+- [ ] **Step 1: Write failing tests** — автогенерация самоподписанного сертификата и `cert_pin`, выдача уникальных IP из `10.77.0.0/24`, отказ при неверном токене/истечении срока/отключении клиента (`DENIED`), ответ `0x03` на `0x02` (`FRAME_NOISE_PING`) и роутинг по `Connection ID`.
+- [ ] **Step 2: Implement server core, JSON config store и TUN-роутинг**.
+- [ ] **Step 3: Run tests** — `go test ./server/...` -> PASS.
+- [ ] **Step 4: Commit** — `git commit -m "feat(server): implement multi-user QUICTT TUN server"`
+
+### Task 2.2: Интегратор Netcraze RCI (`OpkgTunX`, тег `QUICTT`, `adjust-mss`, совместимость с `firc`)
+**Files:**
+- Create: `server/ndms/rci.go`
+- Test: `server/ndms/rci_test.go`
+
+- [ ] **Step 1: Write failing tests (Review Focus #4)** — на замоканном RCI-сервере проверяем: 1) если `OpkgTun0` и `OpkgTun1` уже заняты (`awg-manager`), выбирается `OpkgTun2`; 2) выставляются `description: "QUICTT"`, `ip address 10.77.0.1 255.255.255.0`, `ip tcp adjust-mss pmtu`, `permit-all` ACL и `up`.
+- [ ] **Step 2: Implement `server/ndms/rci.go`** — HTTP-клиент к `127.0.0.1:79/rci/` с мягким фолбэком для обычных Linux VPS (где RCI отсутствует).
+- [ ] **Step 3: Run tests** — `go test -v ./server/ndms/...` -> PASS.
+- [ ] **Step 4: Commit** — `git commit -m "feat(server): add Netcraze RCI OpkgTun auto-allocator with QUICTT tag"`
+
+### Task 2.3: Скрипты Entware (`install.sh`, `S99quictt`, netfilter-хук) и матрица кросс-компиляции
+**Files:**
+- Create: `scripts/entware/install.sh`, `scripts/entware/uninstall.sh`, `scripts/entware/S99quictt`, `scripts/entware/netfilter-hook.sh`, `scripts/build-server.ps1`, `scripts/build-server.sh`
+
+- [ ] **Step 1: Implement netfilter hook (`/opt/etc/ndm/netfilter.d/100-quictt.sh`)** — идемпотентно проверяет и восстанавливает правила `QUICTT_` NAT/FORWARD (Review Focus #2) и подстраивает MTU/MSS.
+- [ ] **Step 2: Implement `scripts/entware/install.sh`** — определение архитектуры через `opkg print-architecture` и `uname -m` (`aarch64` -> `arm64`, `mipsel`, `armv7`, `x86_64`), скачивание бинарника с GitHub Releases, проверка `SHA256SUMS.txt`, поддержка локальной офлайн-установки рядом со скриптом, регистрация автозапуска `/opt/etc/init.d/S99quictt`.
+- [ ] **Step 3: Verify cross-compilation locally** — `GOOS=linux GOARCH=arm64 go build ./cmd/quictt-server` и проверка `mipsel` (`GOMIPS=softfloat`).
+- [ ] **Step 4: Commit** — `git commit -m "feat(entware): add installer, init script, netfilter hook, and cross-build scripts"`
+
+---
+
+## Phase 3: Встроенный Web UI роутера (`webui/`)
+
+**File Map:**
+- `server/api/router.go`, `server/api/ws.go`, `server/api/embed.go`
+- `webui/package.json`, `webui/src/App.svelte`, `webui/src/routes/...`
+
+### Task 3.1: REST + WebSocket API на сервере (порт `2223`)
+- [ ] **Step 1:** Написать тесты API (`api_test.go`): авторизация в панели, CRUD клиентов, генерация ссылки `quictt://` с учётом домена CrazeDNS, чтение/смена тега `OpkgTun`, поток телеметрии по WebSocket.
+- [ ] **Step 2:** Реализовать HTTP API и WebSocket-хаб логов/графиков.
+- [ ] **Step 3:** Проверить `go test ./server/api/...` -> PASS и закоммитить.
+
+### Task 3.2: Фронтенд Svelte + Vite + `go:embed` и проверка обновлений
+- [ ] **Step 1:** Инициализировать `webui/` (Svelte + Vite), сверстать 4 вкладки в чистой тёмной/светлой теме: **Дашборд** (живой график RX/TX, CPU/RAM, статус `OpkgTun` и `firc`-подсказка), **Клиенты** (карточки устройств, QR-код, копирование `quictt://`), **Сеть и тег** (порт `56000`, внешний хост/домен CrazeDNS, тег `QUICTT`, MTU, DNS), **Логи и Обновление** (живые логи + проверка свежих релизов на GitHub).
+- [ ] **Step 2:** Собрать `npm run build` и подключить через `//go:embed` в единый бинарник `quictt-server`.
+- [ ] **Step 3:** Запустить сервер локально и проверить открытие Web UI в браузере -> PASS, commit.
+
+---
+
+## Phase 4: Собственное Android-приложение (`android/`) и доработка Автопилота
+
+**File Map:**
+- `core/mobile/bridge.go` (точка входа для `gomobile bind`)
+- `android/settings.gradle.kts`, `android/app/build.gradle.kts`, `android/app/src/main/java/com/quictt/...`
+
+### Task 4.1: Мост `gomobile` и интерфейс провайдера TURN
+- [ ] **Step 1:** Создать `core/mobile/bridge.go`, оборачивающий `ClientEngine` в простые типы для `gomobile` (`Start`, `Stop`, `SetMode`, `SetScreenState`, `InjectTurnCreds`, `GetDiagnosticsJSON`, `GetStatsJSON`) с чистым `TurnProviderCallback`.
+- [ ] **Step 2:** Проверить сборку `.aar` через `gomobile bind -target=android` (или подготовить шаг проверки в CI).
+
+### Task 4.2: Android UI (Kotlin + Jetpack Compose Material 3) + `VpnService`
+- [ ] **Step 1:** Реализовать `QuicttVpnService` (`VpnService`, передача `tunFd` в Go-ядро, корректная маршрутизация DNS `10.77.0.1`, исключение сокетов `protect(fd)` от петли VPN, `QuickSettingsTileService`, уведомление состояния).
+- [ ] **Step 2:** Реализовать экраны Compose: **Туннель** (выбор профиля, ручной тумблер `Прямой` / `TURN` + отключаемый `Автопилот`, кнопка подключения, скорость), **Профили** (QR-сканер и импорт `quictt://`), **Диагностика** (здоровье и пинг каждого потока пула, тест пути), **Исключения** (split tunneling по приложениям), **Настройки и Логи** (включая слот подключения `TurnCredentialsProvider`).
+
+### Task 4.3: Детальная проработка и полевая настройка Автопилота
+- [ ] **Step 1:** Доработать алгоритм `core/transport/mode_manager.go`: настраиваемые пороги потери прямого канала, проверка доступности ресурсов БС (чтобы при полном отсутствии сотовой сети не дёргать TURN зря), защита от частых переключений (гистерезис и cooldown), фоновая проба `0x04` для плавного возврата с TURN на прямой канал и закрытия TURN-сессии.
+- [ ] **Step 2:** Покрыть тестами сценарии флаппинга сети, лифта/метро и ручного принудительного оверрайда.
+
+---
+
+## Phase 5: GitHub CI/CD и боевое развёртывание на `Netcraze Ultra NC-1812`
+
+**File Map:**
+- `.github/workflows/ci.yml`, `.github/workflows/release.yml`
+
+### Task 5.1: Облачная сборка в GitHub Actions и GitHub Releases
+- [ ] **Step 1:** Настроить `.github/workflows/ci.yml` (автопрогон `go test -race ./...` и `npm run build` в `webui/` на каждый коммит/PR).
+- [ ] **Step 2:** Настроить `.github/workflows/release.yml` (при создании тега `v*.*.*` облако само собирает `.aar` через `gomobile`, подписывает/собирает `.apk` Android, кросс-компилирует `quictt-server` под `arm64`, `armv7`, `mipsel`, `amd64`, генерирует `SHA256SUMS.txt` и публикует всё в GitHub Releases вместе с `install.sh`).
+
+### Task 5.2: Установка на `Netcraze Ultra NC-1812`, связка с `firc` и боевые проверки
+- [ ] **Step 1:** Запустить однострочный `install.sh` по SSH на `NC-1812`, убедиться, что Web UI открылся на `http://192.168.1.1:2223`, а в интерфейсах Netcraze и настройках `firc` появился тег **`QUICTT`**.
+- [ ] **Step 2:** Выбрать **`QUICTT`** в `firc` -> `Netfilter` -> `Интерфейсы LAN`, создать профиль `quictt://` с доменом CrazeDNS и отсканировать на телефоне.
+- [ ] **Step 3:** Боевая проверка: 1) простой телефона с выключенным экраном 15+ минут и мгновенный отклик без перезапуска; 2) отправка фото и голосовых в Telegram; 3) загрузка 1080p/4K видео на YouTube через VLESS-правила `firc`; 4) переключение режимов `Прямой` <-> `TURN` и проверка `Автопилота`.

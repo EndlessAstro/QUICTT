@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    name: Go Tests & Cross-Compile
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Run tests with race detector
+        run: go test -race -v -count=1 ./...
+
+      - name: Cross-compile core (linux/arm64, armv7, mipsle, amd64)
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./core/...
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build ./core/...
+          CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build ./core/...
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./core/...
