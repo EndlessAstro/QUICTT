@@ -25,7 +25,21 @@ jobs:
           go-version-file: go.mod
           check-latest: true
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: webui/package-lock.json
+
+      - name: Build embedded WebUI bundle
+        run: |
+          npm --prefix webui ci
+          npm --prefix webui run build
+
       - name: Build server binaries & SHA256SUMS
+        env:
+          QUICTT_SKIP_WEBUI: '1'
         run: bash scripts/build-server.sh
 
       - name: Upload Entware & VPS artifacts

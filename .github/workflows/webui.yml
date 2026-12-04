@@ -1,0 +1,38 @@
+name: WebUI Build & Check
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-webui:
+    name: Build Svelte Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: webui/package-lock.json
+
+      - name: Install WebUI dependencies
+        run: npm --prefix webui ci
+
+      - name: Build production bundle
+        run: npm --prefix webui run build
+
+      - name: Verify embedded dist assets
+        run: |
+          test -f server/api/dist/index.html
+          test -d server/api/dist/assets
+          test -f server/api/dist/.gitkeep

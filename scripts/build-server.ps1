@@ -9,6 +9,25 @@ $Version = if ($env:QUICTT_VERSION) { $env:QUICTT_VERSION } else {
 }
 if (-not $Version) { $Version = "dev" }
 
+$WebUIDir = Join-Path $Root "webui"
+if ($env:QUICTT_SKIP_WEBUI -ne "1" -and (Test-Path (Join-Path $WebUIDir "package.json"))) {
+    $npmCmd = Get-Command npm.cmd -ErrorAction SilentlyContinue
+    if ($npmCmd) {
+        Write-Host "Building embedded WebUI..."
+        Push-Location $WebUIDir
+        try {
+            if (-not (Test-Path (Join-Path $WebUIDir "node_modules"))) {
+                npm.cmd install
+                if ($LASTEXITCODE -ne 0) { throw "npm install failed" }
+            }
+            npm.cmd run build
+            if ($LASTEXITCODE -ne 0) { throw "npm run build failed" }
+        } finally {
+            Pop-Location
+        }
+    }
+}
+
 $Targets = @(
     @{ Name = "quictt-server-linux-arm64";            GOOS = "linux"; GOARCH = "arm64";  GOARM = "";  GOMIPS = "" },
     @{ Name = "quictt-server-linux-armv7";            GOOS = "linux"; GOARCH = "arm";    GOARM = "7"; GOMIPS = "" },

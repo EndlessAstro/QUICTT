@@ -5,6 +5,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST="$ROOT/dist"
 mkdir -p "$DIST"
 
+if [ "${QUICTT_SKIP_WEBUI:-0}" != "1" ] && [ -f "$ROOT/webui/package.json" ] && command -v npm >/dev/null 2>&1; then
+    echo "Building embedded WebUI..."
+    if [ -f "$ROOT/webui/package-lock.json" ]; then
+        npm --prefix "$ROOT/webui" ci
+    else
+        npm --prefix "$ROOT/webui" install
+    fi
+    npm --prefix "$ROOT/webui" run build
+fi
+
 VERSION="${QUICTT_VERSION:-$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo "dev")}"
 LDFLAGS="-s -w -X main.Version=${VERSION}"
 

@@ -83,7 +83,7 @@ log "Detected architecture: $ARCH ($BIN_NAME)"
 
 mkdir -p "$TMP_DIR" "$CONF_DIR" /opt/etc/init.d /opt/etc/ndm/netfilter.d
 
-if SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd); then
+if SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" 2>/dev/null && pwd); then
     :
 else
     SCRIPT_DIR=""

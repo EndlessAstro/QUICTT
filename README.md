@@ -10,6 +10,7 @@
 
 [![Guard](https://github.com/EndlessAstro/QUICTT/actions/workflows/guard.yml/badge.svg)](https://github.com/EndlessAstro/QUICTT/actions/workflows/guard.yml)
 [![Checking & Tests](https://github.com/EndlessAstro/QUICTT/actions/workflows/ci.yml/badge.svg)](https://github.com/EndlessAstro/QUICTT/actions/workflows/ci.yml)
+[![WebUI Build & Check](https://github.com/EndlessAstro/QUICTT/actions/workflows/webui.yml/badge.svg)](https://github.com/EndlessAstro/QUICTT/actions/workflows/webui.yml)
 [![Build Entware & VPS Binaries](https://github.com/EndlessAstro/QUICTT/actions/workflows/build-entware.yml/badge.svg)](https://github.com/EndlessAstro/QUICTT/actions/workflows/build-entware.yml)
 [![Security & Vulncheck](https://github.com/EndlessAstro/QUICTT/actions/workflows/security.yml/badge.svg)](https://github.com/EndlessAstro/QUICTT/actions/workflows/security.yml)
 [![Go](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
@@ -89,7 +90,7 @@
 | **Linux / Entware ARMv7** | `linux/armv7` | `quictt-server-linux-armv7` | Поддерживается |
 | **Linux / Entware MIPS (softfloat)** | `linux/mipsel` | `quictt-server-linux-mipsel-softfloat` (`GOMEMLIMIT=28MiB`) | Поддерживается |
 | **Linux VPS / серверы x86_64** | `linux/amd64` | `quictt-server-linux-amd64` (`-no-ndms`) | Поддерживается |
-| **Встроенный Web UI роутера** | Svelte + Vite (`go:embed`, порт `2223`) | Встраивается в `quictt-server` | В разработке (Этап 3) |
+| **Встроенный Web UI роутера (порт `2223`)** | Svelte + Vite (`go:embed`) | Встроен в `quictt-server` | Поддерживается |
 | **Android-клиент** | Kotlin + Jetpack Compose + `gomobile` `.aar` | APK (ARM64 / ARMv7 / Universal) | В разработке (Этап 4) |
 
 ---
@@ -116,9 +117,11 @@ wget -qO- https://raw.githubusercontent.com/EndlessAstro/QUICTT/main/scripts/ent
 # 1. Инициализация конфигурации и добавление первого клиента
 sudo ./quictt-server -config-dir /etc/quictt -no-ndms -host 203.0.113.10 -add-client "Device1"
 
-# 2. Запуск демона туннеля (требуется /dev/net/tun и права root / CAP_NET_ADMIN)
+# 2. Запуск демона туннеля и Web UI (порт 2223; для отключения панели передайте -webui off)
 sudo ./quictt-server -config-dir /etc/quictt -no-ndms -host 203.0.113.10
 ```
+
+Для локальной отладки интерфейса и API без прав `root`/создания системного TUN доступен флаг `-memory-tun`.
 
 ### Управление профилями через CLI
 
@@ -165,10 +168,11 @@ powershell -ExecutionPolicy Bypass -File scripts/build-server.ps1
 ```text
 QUICTT/
 ├── core/               # Ядро протокола (obfs, protocol, liveness, transport, ClientEngine)
-├── server/             # Серверные пакеты (config, ndms RCI, tun без CGO, multi-user daemon)
+├── server/             # Серверные пакеты (config, ndms RCI, tun без CGO, daemon, Web UI API)
+├── webui/              # Фронтенд Svelte + Vite (встраивается в бинарник через go:embed)
 ├── cmd/quictt-server/  # CLI и точка входа серверного демона
 ├── scripts/            # Скрипты установки Entware (install.sh, S99quictt, netfilter-hook.sh) и сборки
-├── .github/workflows/  # CI/CD: Guard, Checking & Tests, Build Entware & VPS Binaries, Security
+├── .github/workflows/  # CI/CD: Guard, Checking & Tests, WebUI, Build Entware & VPS, Security
 └── docs/               # Технические спецификации и статус разработки
 ```
 
