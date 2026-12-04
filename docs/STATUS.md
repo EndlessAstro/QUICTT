@@ -30,8 +30,9 @@
 ## Журнал ключевых решений (Decision Log)
 
 1. **Стек:** Go (`quic-go` + `pion/turn`) для ядра и сервера, Svelte + Vite (`go:embed`) для Web UI, Kotlin + Compose + `gomobile` для Android.
-2. **Транспорт:** L3 `TUN` поверх **QUIC RFC 9221 Datagrams** + `Stream 0` (JSON), отказ от старой схемы WG/DTLS и от 32 слепых потоков (переход на 4–8 RTT-оцениваемых потоков с BBR и flow pinning для решения проблем медиа Telegram и YouTube).
-3. **Защита от зависаний:** двусторонние шумовые пакеты `0x02`/`0x03` + Doze-защита (`freezeGap > 5s`).
-4. **Режимы подключения:** ручной переключатель (`Прямой` / `TURN`) + отключаемый `Автопилот` (детальная логика автоперехода вынесена в доработку на Этап 4).
-5. **Интеграция с роутером Netcraze Ultra NC-1812:** порт Web UI `2223`, UDP `56000`, автопоиск свободного `OpkgTunX` через RCI с настраиваемым тегом **`QUICTT`**, `ip tcp adjust-mss pmtu` (с учётом маршрутизации в `firc` -> VLESS с MTU 1400–1500), поддержка домена CrazeDNS в `quictt://`.
-6. **Чистая граница провайдеров:** `TurnCredentialsProvider` изолирует ядро/приложение от закрытых API; стандартный `turn://` работает из коробки, внешние GPLv3-провайдеры подключаются отдельно без загрязнения ядра.
+2. **Транспорт:** L3 `TUN` поверх **QUIC RFC 9221 Datagrams** + `Stream 0` (JSON), отказ от схемы WG/DTLS и десятков неконтролируемых потоков в пользу пула 4–8 RTT-рейтингуемых потоков с BBR и 5-tuple flow pinning.
+3. **Защита от зависаний:** двусторонние дейтаграммы liveness `0x02`/`0x03` + защита от глубокого сна ОС (`freezeGap > 5s`).
+4. **Режимы подключения:** ручной переключатель (`direct` / `turn`) + отключаемый `auto` (детальная логика автоперехода и stateless `0x04` эхо-проб вынесена на Этап 4).
+5. **Интеграция с роутерами NDMS / Entware и Linux VPS:** порт Web UI `2223`, UDP `56000`, автопоиск свободного `OpkgTunX` через RCI с настраиваемым тегом **`QUICTT`**, `ip tcp adjust-mss pmtu` и поддержка DDNS-доменов в `quictt://`.
+6. **Чистая граница провайдеров:** `TurnCredentialsProvider` изолирует ядро и клиент от закрытых API; стандартный `turn://` (RFC 5766) работает из коробки, внешние GPLv3-провайдеры подключаются отдельно без загрязнения ядра.
+7. **CI/CD и стандартизация документации (обновлено после Этапа 2):** развёрнуты 4 независимых GitHub Actions workflow (`Guard`, `Checking & Tests`, `Build Entware & VPS Binaries`, `Security & Vulncheck`), исправлены предупреждения ShellCheck и настроено принудительное хранение LF через `.gitattributes`; публичная документация (`README.md`, `ARCHITECTURE.md`, `PROTOCOL.md`) обобщена и приведена к техническому стилю. По итогам архитектурного обзора `amurcanov/csqtt` (без заимствования кода ввиду лицензии PolyForm Noncommercial) в план Этапа 4 добавлены модульные policy-компоненты для Android (`WifiAutoPausePolicy`, `PhysicalNetworkTracker`, `TunRecoveryPolicy`, `WorkerRecoveryPolicy`) и stateless эхо-пробирование `0x04` прямого пути в `DualConn`.
