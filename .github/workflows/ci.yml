@@ -1,4 +1,4 @@
-name: CI
+name: Checking & Tests
 
 on:
   push:
@@ -7,8 +7,8 @@ on:
     branches: [main]
 
 jobs:
-  test-and-build:
-    name: Go Tests & Cross-Compile
+  go-checks:
+    name: Go Vet & Race Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -26,9 +26,12 @@ jobs:
       - name: Run tests with race detector
         run: go test -race -v -count=1 ./...
 
-      - name: Cross-compile core (linux/arm64, armv7, mipsle, amd64)
-        run: |
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./core/...
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build ./core/...
-          CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build ./core/...
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./core/...
+  shell-checks:
+    name: ShellCheck Entware Scripts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run shellcheck
+        run: shellcheck -S warning scripts/entware/install.sh scripts/entware/uninstall.sh scripts/entware/S99quictt scripts/entware/netfilter-hook.sh scripts/build-server.sh

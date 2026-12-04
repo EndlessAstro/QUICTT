@@ -1,7 +1,7 @@
 # Статус проекта QUICTT
 
-**Текущий этап:** Этап 1 (Ядро протокола QUICTT в `core/`) — **ЗАВЕРШЁН**  
-**Следующий шаг:** Этап 2 (Сервер для Netcraze Ultra NC-1812 / Entware и VPS в `server/` + `scripts/`)
+**Текущий этап:** Этап 2 (Сервер для Netcraze Ultra NC-1812 / Entware и VPS) — **ЗАВЕРШЁН**  
+**Следующий шаг:** Этап 3 (Встроенный Web UI на Svelte в `webui/` + HTTP/WebSocket API в `server/api/`, порт `2223`)
 
 ---
 
@@ -11,7 +11,7 @@
 | :--- | :--- | :--- | :--- |
 | **Этап 0** | Архитектура, протокол, дорожная карта и память | **ГОТОВО** | Созданы `AGENTS.md`, `README.md`, `ARCHITECTURE.md`, `PROTOCOL.md`, `ROADMAP.md`, `.gitignore`, `LICENSE`. |
 | **Этап 1** | Ядро протокола (`core/`) | **ГОТОВО** | Реализованы `obfs`, `protocol`, `liveness`, `transport`, `ClientEngine`; 19 тестов + E2E + кросс-сборка (`arm64`, `mipsle`) пройдены. |
-| **Этап 2** | Сервер для Netcraze Entware / VPS (`server/` + `scripts/`) | В очереди | Включает RCI `OpkgTunX` с тегом `QUICTT` для `firc` и `install.sh`. |
+| **Этап 2** | Сервер для Netcraze Entware / VPS (`server/` + `scripts/`) | **ГОТОВО** | Реализованы `DualConn`, `config`, `ndms` RCI (`OpkgTun` тег `QUICTT`), `tun` без CGO, `daemon`, CLI и скрипты Entware (`install.sh`, `S99quictt`, netfilter-хук); 4 целевые сборки проверены. |
 | **Этап 3** | Встроенный Web UI на Svelte (`webui/`) | В очереди | Порт `2223`, `go:embed`, QR-коды и живые графики. |
 | **Этап 4** | Собственное Android-приложение (`android/`) + доработка Автопилота | В очереди | Kotlin + Compose + `gomobile` `.aar`, ручной/авто режим. |
 | **Этап 5** | GitHub CI/CD и боевое развёртывание на NC-1812 | В очереди | Автосборка `.apk` и бинарников в GitHub Releases, тесты с `firc`. |

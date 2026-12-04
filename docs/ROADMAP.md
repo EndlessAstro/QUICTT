@@ -129,29 +129,29 @@
 - Create: `server/config/store.go`, `server/tun/tun_linux.go`, `server/daemon/server.go`, `cmd/quictt-server/main.go`
 - Test: `server/config/store_test.go`, `server/daemon/auth_test.go`
 
-- [ ] **Step 1: Write failing tests** — автогенерация самоподписанного сертификата и `cert_pin`, выдача уникальных IP из `10.77.0.0/24`, отказ при неверном токене/истечении срока/отключении клиента (`DENIED`), ответ `0x03` на `0x02` (`FRAME_NOISE_PING`) и роутинг по `Connection ID`.
-- [ ] **Step 2: Implement server core, JSON config store и TUN-роутинг**.
-- [ ] **Step 3: Run tests** — `go test ./server/...` -> PASS.
-- [ ] **Step 4: Commit** — `git commit -m "feat(server): implement multi-user QUICTT TUN server"`
+- [x] **Step 1: Write failing tests** — автогенерация самоподписанного сертификата и `cert_pin`, выдача уникальных IP из `10.77.0.0/24`, отказ при неверном токене/истечении срока/отключении клиента (`DENIED`), ответ `0x03` на `0x02` (`FRAME_NOISE_PING`) и роутинг по `Connection ID`.
+- [x] **Step 2: Implement server core, JSON config store и TUN-роутинг**.
+- [x] **Step 3: Run tests** — `go test ./server/...` -> PASS.
+- [x] **Step 4: Commit** — `git commit -m "feat(server): implement multi-user QUICTT TUN server"`
 
 ### Task 2.2: Интегратор Netcraze RCI (`OpkgTunX`, тег `QUICTT`, `adjust-mss`, совместимость с `firc`)
 **Files:**
 - Create: `server/ndms/rci.go`
 - Test: `server/ndms/rci_test.go`
 
-- [ ] **Step 1: Write failing tests (Review Focus #4)** — на замоканном RCI-сервере проверяем: 1) если `OpkgTun0` и `OpkgTun1` уже заняты (`awg-manager`), выбирается `OpkgTun2`; 2) выставляются `description: "QUICTT"`, `ip address 10.77.0.1 255.255.255.0`, `ip tcp adjust-mss pmtu`, `permit-all` ACL и `up`.
-- [ ] **Step 2: Implement `server/ndms/rci.go`** — HTTP-клиент к `127.0.0.1:79/rci/` с мягким фолбэком для обычных Linux VPS (где RCI отсутствует).
-- [ ] **Step 3: Run tests** — `go test -v ./server/ndms/...` -> PASS.
-- [ ] **Step 4: Commit** — `git commit -m "feat(server): add Netcraze RCI OpkgTun auto-allocator with QUICTT tag"`
+- [x] **Step 1: Write failing tests (Review Focus #4)** — на замоканном RCI-сервере проверяем: 1) если `OpkgTun0` и `OpkgTun1` уже заняты (`awg-manager`), выбирается `OpkgTun2`; 2) выставляются `description: "QUICTT"`, `ip address 10.77.0.1 255.255.255.0`, `ip tcp adjust-mss pmtu`, `permit-all` ACL и `up`.
+- [x] **Step 2: Implement `server/ndms/rci.go`** — HTTP-клиент к `127.0.0.1:79/rci/` с мягким фолбэком для обычных Linux VPS (где RCI отсутствует).
+- [x] **Step 3: Run tests** — `go test -v ./server/ndms/...` -> PASS.
+- [x] **Step 4: Commit** — `git commit -m "feat(server): add Netcraze RCI OpkgTun auto-allocator with QUICTT tag"`
 
 ### Task 2.3: Скрипты Entware (`install.sh`, `S99quictt`, netfilter-хук) и матрица кросс-компиляции
 **Files:**
 - Create: `scripts/entware/install.sh`, `scripts/entware/uninstall.sh`, `scripts/entware/S99quictt`, `scripts/entware/netfilter-hook.sh`, `scripts/build-server.ps1`, `scripts/build-server.sh`
 
-- [ ] **Step 1: Implement netfilter hook (`/opt/etc/ndm/netfilter.d/100-quictt.sh`)** — идемпотентно проверяет и восстанавливает правила `QUICTT_` NAT/FORWARD (Review Focus #2) и подстраивает MTU/MSS.
-- [ ] **Step 2: Implement `scripts/entware/install.sh`** — определение архитектуры через `opkg print-architecture` и `uname -m` (`aarch64` -> `arm64`, `mipsel`, `armv7`, `x86_64`), скачивание бинарника с GitHub Releases, проверка `SHA256SUMS.txt`, поддержка локальной офлайн-установки рядом со скриптом, регистрация автозапуска `/opt/etc/init.d/S99quictt`.
-- [ ] **Step 3: Verify cross-compilation locally** — `GOOS=linux GOARCH=arm64 go build ./cmd/quictt-server` и проверка `mipsel` (`GOMIPS=softfloat`).
-- [ ] **Step 4: Commit** — `git commit -m "feat(entware): add installer, init script, netfilter hook, and cross-build scripts"`
+- [x] **Step 1: Implement netfilter hook (`/opt/etc/ndm/netfilter.d/100-quictt.sh`)** — идемпотентно проверяет и восстанавливает правила `QUICTT_` NAT/FORWARD (Review Focus #2) и подстраивает MTU/MSS.
+- [x] **Step 2: Implement `scripts/entware/install.sh`** — определение архитектуры через `opkg print-architecture` и `uname -m` (`aarch64` -> `arm64`, `mipsel`, `armv7`, `x86_64`), скачивание бинарника с GitHub Releases, проверка `SHA256SUMS.txt`, поддержка локальной офлайн-установки рядом со скриптом, регистрация автозапуска `/opt/etc/init.d/S99quictt`.
+- [x] **Step 3: Verify cross-compilation locally** — `GOOS=linux GOARCH=arm64 go build ./cmd/quictt-server` и проверка `mipsel` (`GOMIPS=softfloat`).
+- [x] **Step 4: Commit** — `git commit -m "feat(entware): add installer, init script, netfilter hook, and cross-build scripts"`
 
 ---
 
