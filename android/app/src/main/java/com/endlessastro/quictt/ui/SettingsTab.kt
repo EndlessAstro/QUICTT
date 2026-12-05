@@ -312,13 +312,14 @@ fun SettingsTab(
                                     val trimmed = value.trim()
                                     turnSource = if (trimmed.isEmpty()) "" else VkSpecCodec.linkJson(trimmed)
                                 },
-                                label = { Text("Ссылка или хеш звонка VK") },
-                                placeholder = { Text("https://vk.com/call/join/…") },
-                                singleLine = true,
+                                label = { Text("Ссылки или хеши звонков VK") },
+                                placeholder = { Text("По одному в строке:\nhttps://vk.com/call/join/…") },
+                                minLines = 2,
+                                maxLines = 6,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Text(
-                                "Вход анонимный: логин VK не нужен. Хеш берётся из ссылки на звонок.",
+                                "Вход анонимный: логин VK не нужен. Можно указать несколько звонков — пул потоков распределится между ними, а недоступный звонок будет пропущен.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

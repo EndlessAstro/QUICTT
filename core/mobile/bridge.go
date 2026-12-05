@@ -86,16 +86,29 @@ type turnProviderAdapter struct {
 }
 
 type vkSpec struct {
-	CallLink    string `json:"vk_call_link"`
-	AccessToken string `json:"vk_access_token"`
+	CallLink    string   `json:"vk_call_link"`
+	CallLinks   []string `json:"vk_call_links"`
+	AccessToken string   `json:"vk_access_token"`
 }
 
 func (s vkSpec) cacheKey() string {
-	return s.CallLink + "\x00" + s.AccessToken
+	return s.CallLink + "\x00" + strings.Join(s.CallLinks, "\x00") + "\x00" + s.AccessToken
+}
+
+func (s vkSpec) isEmpty() bool {
+	if s.CallLink != "" || s.AccessToken != "" {
+		return false
+	}
+	for _, link := range s.CallLinks {
+		if strings.TrimSpace(link) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // vkProviderFor returns a cached VK provider when raw is a VK spec JSON object
-// ({"vk_call_link":...} or {"vk_access_token":...}).
+// ({"vk_call_link":...}, {"vk_call_links":[...]} or {"vk_access_token":...}).
 func (a *turnProviderAdapter) vkProviderFor(raw string) (*turnvk.Provider, bool, error) {
 	trimmed := strings.TrimSpace(raw)
 	if !strings.HasPrefix(trimmed, "{") {
@@ -107,7 +120,7 @@ func (a *turnProviderAdapter) vkProviderFor(raw string) (*turnvk.Provider, bool,
 	}
 	spec.CallLink = strings.TrimSpace(spec.CallLink)
 	spec.AccessToken = strings.TrimSpace(spec.AccessToken)
-	if spec.CallLink == "" && spec.AccessToken == "" {
+	if spec.isEmpty() {
 		return nil, false, nil
 	}
 	key := spec.cacheKey()
@@ -117,7 +130,11 @@ func (a *turnProviderAdapter) vkProviderFor(raw string) (*turnvk.Provider, bool,
 	if a.vk != nil && a.vkKey == key {
 		return a.vk, true, nil
 	}
-	provider, err := turnvk.New(turnvk.Config{CallLink: spec.CallLink, AccessToken: spec.AccessToken})
+	provider, err := turnvk.New(turnvk.Config{
+		CallLink:    spec.CallLink,
+		CallLinks:   spec.CallLinks,
+		AccessToken: spec.AccessToken,
+	})
 	if err != nil {
 		return nil, true, err
 	}

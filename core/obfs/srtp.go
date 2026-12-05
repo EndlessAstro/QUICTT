@@ -185,6 +185,17 @@ func (c *srtpCodec) tag(wire []byte) []byte {
 	return mac.Sum(nil)[:srtpTagSize]
 }
 
+// secureRandUint32 returns a full 32-bit nonce. Using a dedicated helper keeps
+// 32-bit targets (armv7, mipsel, Android x86) compilable: 1<<31 does not fit in
+// an int there, while a uint32 nonce is exactly what the SRTP CSRC field needs.
+func secureRandUint32() uint32 {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return 0
+	}
+	return binary.BigEndian.Uint32(b[:])
+}
+
 // seal wraps payload into an SRTP-like packet. It always adds RFC 3550 padding.
 func (c *srtpCodec) seal(h srtpHeader, payload []byte) []byte {
 	pad := 2 + secureRandInt(4) // 2..5 random padding bytes
@@ -315,7 +326,7 @@ func (c *SRTPConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 	pt := c.mode.payloadType(len(p))
 	h := srtpHeader{
 		ssrc: c.ssrc,
-		csrc: uint32(secureRandInt(1 << 31)),
+		csrc: secureRandUint32(),
 		seq:  uint16(c.seq.Add(1)),
 		ts:   c.nextTimestamp(pt),
 		pt:   pt,

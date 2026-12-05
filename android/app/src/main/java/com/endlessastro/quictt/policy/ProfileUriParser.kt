@@ -19,7 +19,7 @@ data class QuicttProfile(
     val mtu: Int = 1280,
     val dns: List<String> = listOf("10.77.0.1"),
     @SerialName("turn_streams") val turnStreams: Int = 6,
-    /** Optional VK Calls join link/hash pre-provisioned by the server (hash mode only). */
+    /** Optional VK Calls join links/hashes pre-provisioned by the server (hash mode only). */
     val vk: String = ""
 )
 
@@ -28,6 +28,8 @@ data class QuicttProfile(
  */
 object ProfileUriParser {
     private val vkHashPattern = Regex("^[A-Za-z0-9_-]{3,128}$")
+    private val vkSeparator = Regex("[\\r\\n,;]+")
+    private const val MAX_VK_LINKS = 16
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -71,14 +73,29 @@ object ProfileUriParser {
     private fun validateVk(raw: String) {
         val value = raw.trim()
         if (value.isEmpty()) return
-        val lower = value.lowercase()
-        require(!lower.contains("access_token") && !lower.contains("token=")) {
-            "vk must be a call link/hash, not an access token"
-        }
-        if (lower.contains("http://") || lower.contains("https://")) {
-            require(lower.contains("/call/join/")) { "vk link must contain /call/join/<hash>" }
-        } else {
-            require(vkHashPattern.matches(value)) { "Invalid vk call hash" }
+        val links = value.split(vkSeparator)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        require(links.isNotEmpty()) { "vk must contain a call link/hash" }
+        require(links.size <= MAX_VK_LINKS) { "too many vk links (max $MAX_VK_LINKS)" }
+        links.forEach { link ->
+            val lower = link.lowercase()
+            require(!lower.contains("access_token") && !lower.contains("token=")) {
+                "vk must be a call link/hash, not an access token"
+            }
+            if (lower.contains("http://") || lower.contains("https://")) {
+                val marker = "/call/join/"
+                val idx = lower.indexOf(marker)
+                require(idx >= 0) { "vk link must contain /call/join/<hash>" }
+                var hash = link.substring(idx + marker.length)
+                val cut = hash.indexOfFirst { it == '?' || it == '#' }
+                if (cut >= 0) hash = hash.substring(0, cut)
+                hash = hash.trim('/')
+                require(vkHashPattern.matches(hash)) { "vk link must contain a valid call hash" }
+            } else {
+                require(vkHashPattern.matches(link)) { "Invalid vk call hash" }
+            }
         }
     }
 

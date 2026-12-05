@@ -3,6 +3,7 @@ package protocol
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -117,6 +118,8 @@ func TestURIEmbedsVKHashButRejectsTokens(t *testing.T) {
 		"abcDEF123",
 		"https://vk.com/call/join/abcDEF123",
 		"https://m.vk.ru/call/join/abcDEF123?from=qr",
+		"abcDEF123\nhttps://vk.com/call/join/xyz789",
+		"abcDEF123, xyz789; https://vk.com/call/join/qwerty42",
 	} {
 		p := base
 		p.VK = vk
@@ -137,12 +140,38 @@ func TestURIEmbedsVKHashButRejectsTokens(t *testing.T) {
 		"https://oauth.vk.com/blank.html#access_token=vk1.a.secret",
 		"https://example.com/token=abc",
 		"not a hash",
+		"https://vk.com/call/join/",
+		"abcDEF123\naccess_token=leak",
 	} {
 		p := base
 		p.VK = vk
 		if err := p.Validate(); err == nil {
 			t.Fatalf("expected %q to be rejected", vk)
 		}
+	}
+}
+
+func TestParseVKLinksSplitsAndDeduplicates(t *testing.T) {
+	links, err := ParseVKLinks(" abc123, https://vk.com/call/join/def456;abc123\n\n xyz789 ")
+	if err != nil {
+		t.Fatalf("ParseVKLinks: %v", err)
+	}
+	want := []string{"abc123", "https://vk.com/call/join/def456", "xyz789"}
+	if len(links) != len(want) {
+		t.Fatalf("links = %v, want %v", links, want)
+	}
+	for i := range want {
+		if links[i] != want[i] {
+			t.Fatalf("links[%d] = %q, want %q", i, links[i], want[i])
+		}
+	}
+
+	tooMany := make([]string, 0, MaxVKLinks+1)
+	for i := 0; i <= MaxVKLinks; i++ {
+		tooMany = append(tooMany, fmt.Sprintf("hash%02d", i))
+	}
+	if _, err := ParseVKLinks(strings.Join(tooMany, "\n")); err == nil {
+		t.Fatal("expected too-many-links error")
 	}
 }
 

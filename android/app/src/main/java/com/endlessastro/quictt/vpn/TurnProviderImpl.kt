@@ -101,7 +101,9 @@ class TurnProviderImpl(
         val raw = fetchCredentials()
         VkSpecCodec.parse(raw)?.let { spec ->
             return@runCatching if (spec.callLink.isNotEmpty()) {
-                "OK: VK Calls по ссылке/хешу звонка — TURN-учётки запросятся при подключении"
+                val links = spec.callLinks.size
+                val suffix = if (links > 1) " (ссылок: $links)" else ""
+                "OK: VK Calls по ссылке/хешу звонка$suffix — TURN-учётки запросятся при подключении"
             } else {
                 "OK: VK Calls по токену — звонок и TURN-учётки будут созданы при подключении"
             }

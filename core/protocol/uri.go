@@ -18,6 +18,9 @@ const (
 	MaxMTU             = 1400
 	DefaultTurnStreams = 6
 	MaxTurnStreams     = 16
+	// MaxVKLinks bounds a shareable profile: providers allocate one relay
+	// session per link, and more than a few links only bloats QR codes.
+	MaxVKLinks = 16
 )
 
 // Profile represents a client connection configuration encoded in a quictt:// URI.
@@ -33,9 +36,10 @@ type Profile struct {
 	MTU         int      `json:"mtu"`
 	DNS         []string `json:"dns,omitempty"`
 	TurnStreams int      `json:"turn_streams,omitempty"`
-	// VK is an optional VK Calls join link or hash pre-provisioned by the
-	// server. Only anonymous hash mode is allowed here; access tokens must
-	// never be embedded in a shareable quictt:// URI or QR code.
+	// VK is an optional list of VK Calls join links or hashes pre-provisioned
+	// by the server. Items are separated by newlines, commas or semicolons.
+	// Only anonymous hash mode is allowed here; access tokens must never be
+	// embedded in a shareable quictt:// URI or QR code.
 	VK string `json:"vk,omitempty"`
 }
 
@@ -95,23 +99,67 @@ func (p Profile) Validate() error {
 	return nil
 }
 
-var vkHashPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{3,128}$`)
+var (
+	vkHashPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{3,128}$`)
+	vkSeparator   = regexp.MustCompile(`[\r\n,;]+`)
+)
 
-// ValidateVKLink accepts an empty value, a VK call hash, or a VK Calls join
-// link. Anything carrying an access token is rejected so tokens can never leak
-// into profiles, QR codes or logs.
-func ValidateVKLink(raw string) error {
+// ParseVKLinks splits a VK field into individual call links/hashes and
+// validates every item. Empty input yields no links. Duplicates are removed so
+// a profile can never spend two provider slots on the same call.
+func ParseVKLinks(raw string) ([]string, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return nil
+		return nil, nil
 	}
+	seen := make(map[string]struct{})
+	links := make([]string, 0, 2)
+	for _, part := range vkSeparator.Split(s, -1) {
+		item := strings.TrimSpace(part)
+		if item == "" {
+			continue
+		}
+		if err := validateVKItem(item); err != nil {
+			return nil, err
+		}
+		if _, dup := seen[item]; dup {
+			continue
+		}
+		seen[item] = struct{}{}
+		links = append(links, item)
+	}
+	if len(links) > MaxVKLinks {
+		return nil, fmt.Errorf("protocol: too many vk links (max %d)", MaxVKLinks)
+	}
+	return links, nil
+}
+
+// ValidateVKLink accepts an empty value, one or more VK call hashes, or VK
+// Calls join links. Anything carrying an access token is rejected so tokens
+// can never leak into profiles, QR codes or logs.
+func ValidateVKLink(raw string) error {
+	_, err := ParseVKLinks(raw)
+	return err
+}
+
+func validateVKItem(s string) error {
 	lower := strings.ToLower(s)
 	if strings.Contains(lower, "access_token") || strings.Contains(lower, "token=") {
 		return errors.New("protocol: vk must be a call link/hash, not an access token")
 	}
 	if strings.Contains(lower, "http://") || strings.Contains(lower, "https://") {
-		if !strings.Contains(lower, "/call/join/") {
+		const marker = "/call/join/"
+		idx := strings.Index(lower, marker)
+		if idx < 0 {
 			return errors.New("protocol: vk link must contain /call/join/<hash>")
+		}
+		hash := s[idx+len(marker):]
+		if cut := strings.IndexAny(hash, "?#"); cut >= 0 {
+			hash = hash[:cut]
+		}
+		hash = strings.Trim(hash, "/")
+		if !vkHashPattern.MatchString(hash) {
+			return errors.New("protocol: vk link must contain a valid call hash")
 		}
 		return nil
 	}

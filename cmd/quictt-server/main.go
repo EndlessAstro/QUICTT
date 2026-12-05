@@ -24,6 +24,22 @@ import (
 // Version is injected at build time via -ldflags "-X main.Version=...".
 var Version = "dev"
 
+// vkLinkFlag accepts -vk-link more than once and joins the values with
+// newlines, which both the profile validator and core/turnvk split back into
+// independent VK Calls links.
+type vkLinkFlag []string
+
+func (v *vkLinkFlag) String() string { return strings.Join(*v, ",") }
+
+func (v *vkLinkFlag) Set(value string) error {
+	if value = strings.TrimSpace(value); value != "" {
+		*v = append(*v, value)
+	}
+	return nil
+}
+
+func (v vkLinkFlag) joined() string { return strings.Join(v, "\n") }
+
 func main() {
 	configDir := flag.String("config-dir", "/opt/etc/quictt", "configuration directory")
 	listenAddr := flag.String("listen", "", "override UDP listen address (default 0.0.0.0:56000)")
@@ -39,9 +55,11 @@ func main() {
 	addClient := flag.String("add-client", "", "create a new client with the given name, print quictt:// URI, and exit")
 	listClients := flag.Bool("list-clients", false, "list configured clients and exit")
 	showURI := flag.String("show-uri", "", "print quictt:// URI for client ID and exit")
-	vkLink := flag.String("vk-link", "", "optional VK Calls join link/hash embedded in generated quictt:// profiles (hash mode only, never a token)")
+	var vkLinks vkLinkFlag
+	flag.Var(&vkLinks, "vk-link", "optional VK Calls join link/hash embedded in generated quictt:// profiles; repeat for multiple links (hash mode only, never a token)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+	vkLink := vkLinks.joined()
 
 	if *showVersion {
 		fmt.Printf("quictt-server %s\n", Version)
@@ -88,11 +106,11 @@ func main() {
 	}
 
 	if *addClient != "" {
-		rec, err := store.AddClient(*addClient, 0, *vkLink)
+		rec, err := store.AddClient(*addClient, 0, vkLink)
 		if err != nil {
 			log.Fatalf("[CLIENT] %v", err)
 		}
-		uri, err := store.ClientURI(rec.ID, *publicHost, "", *vkLink)
+		uri, err := store.ClientURI(rec.ID, *publicHost, "", vkLink)
 		if err != nil {
 			log.Fatalf("[CLIENT] %v", err)
 		}
@@ -115,7 +133,7 @@ func main() {
 	}
 
 	if *showURI != "" {
-		uri, err := store.ClientURI(*showURI, *publicHost, "", *vkLink)
+		uri, err := store.ClientURI(*showURI, *publicHost, "", vkLink)
 		if err != nil {
 			log.Fatalf("[CLIENT] %v", err)
 		}

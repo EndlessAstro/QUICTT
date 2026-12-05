@@ -113,15 +113,16 @@
         placeholder="Например, Phone-1 или Laptop"
       />
     </div>
-    <div class="field" style="flex:1;min-width:220px;margin-bottom:0;">
-      <label for="new-client-vk">VK Calls: ссылка или хеш звонка (необязательно)</label>
-      <input
+    <div class="field" style="flex:1;min-width:260px;margin-bottom:0;">
+      <label for="new-client-vk">VK Calls: ссылки или хеши звонков (по одному в строке, необязательно)</label>
+      <textarea
         id="new-client-vk"
         class="input mono"
-        type="text"
+        rows="2"
         bind:value={newVk}
-        placeholder="https://vk.com/call/join/…"
-      />
+        placeholder={'https://vk.com/call/join/…\nhttps://vk.com/call/join/…'}
+        style="resize:vertical;"
+      ></textarea>
     </div>
     <button type="submit" class="btn btn-primary" disabled={busy}>
       {busy ? 'Создание...' : 'Создать профиль'}

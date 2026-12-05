@@ -90,16 +90,17 @@
     </div>
 
     <div class="field">
-      <label for="qr-vk">VK Calls: ссылка или хеш звонка (необязательно, режим hash — без токена)</label>
-      <div style="display:flex;gap:0.5rem;align-items:center;">
-        <input
+      <label for="qr-vk">VK Calls: ссылки или хеши звонков (по одному в строке, режим hash — без токена)</label>
+      <div style="display:flex;gap:0.5rem;align-items:flex-start;">
+        <textarea
           id="qr-vk"
           class="input mono"
-          type="text"
+          rows="2"
           bind:value={vkOverride}
-          placeholder="https://vk.com/call/join/…"
+          placeholder={'https://vk.com/call/join/…\nhttps://vk.com/call/join/…'}
           on:change={refreshURI}
-        />
+          style="resize:vertical;"
+        ></textarea>
         <button type="button" class="btn btn-sm" on:click={refreshURI}>Обновить</button>
       </div>
     </div>

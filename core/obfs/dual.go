@@ -221,7 +221,7 @@ func (c *DualConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 		}
 		h := srtpHeader{
 			ssrc: st.ssrc,
-			csrc: uint32(secureRandInt(1 << 31)),
+			csrc: secureRandUint32(),
 			seq:  uint16(c.seq.Add(1)),
 			ts:   advanceTimestamp(&c.srtpTS, &c.srtpLastWrite, pt),
 			pt:   pt,

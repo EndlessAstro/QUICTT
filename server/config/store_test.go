@@ -135,7 +135,30 @@ func TestClientURIEmbedsVKHashOnly(t *testing.T) {
 		t.Fatalf("override VK = %q", override.VK)
 	}
 
+	multi := link + "\nhttps://vk.com/call/join/secondHash8"
+	multiRec, err := st.AddClient("phone-multi", 0, multi)
+	if err != nil {
+		t.Fatalf("AddClient multiple VK links: %v", err)
+	}
+	multiURI, err := st.ClientURI(multiRec.ID, "", "turn")
+	if err != nil {
+		t.Fatalf("ClientURI multiple VK links: %v", err)
+	}
+	multiProf, err := protocol.DecodeURI(multiURI)
+	if err != nil {
+		t.Fatalf("DecodeURI multiple VK links: %v", err)
+	}
+	if multiProf.VK != multi {
+		t.Fatalf("multi profile VK = %q, want %q", multiProf.VK, multi)
+	}
+	if links, err := protocol.ParseVKLinks(multiProf.VK); err != nil || len(links) != 2 {
+		t.Fatalf("ParseVKLinks = %v, %v", links, err)
+	}
+
 	if _, err := st.AddClient("bad", 0, "https://oauth.vk.com/blank.html#access_token=vk1.a.secret"); err == nil {
 		t.Fatal("access tokens must be rejected")
+	}
+	if _, err := st.AddClient("bad-multi", 0, "goodHash1\ntoken=leak"); err == nil {
+		t.Fatal("a token hidden in a multi-link field must be rejected")
 	}
 }

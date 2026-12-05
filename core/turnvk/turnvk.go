@@ -42,17 +42,22 @@ const (
 	maxResponseBytes  = 512 * 1024
 )
 
-// Config configures a VK Calls TURN provider. Exactly one of AccessToken or
-// CallLink must be set. CallLink wins when both are empty; AccessToken takes
-// precedence when both are present.
+// Config configures a VK Calls TURN provider. AccessToken and call links are
+// mutually exclusive in practice: AccessToken enables token mode and takes
+// precedence; otherwise at least one call link must be supplied.
 type Config struct {
 	// AccessToken is the user's own VK access token (WebView login). Enables
 	// token mode: the provider creates a private call and issues one credential
 	// set per stream.
 	AccessToken string
 	// CallLink is a VK call link (https://vk.com/call/join/<hash>) or a raw hash.
-	// Enables anonymous hash mode.
+	// Enables anonymous hash mode. It may contain several links separated by
+	// newlines, commas or semicolons.
 	CallLink string
+	// CallLinks is an optional slice form of CallLink. Links are deduplicated.
+	// Multiple links let the stream pool spread relay allocations across calls
+	// and fall back when one call is exhausted or captcha-protected.
+	CallLinks []string
 
 	// UserAgent overrides the HTTP User-Agent.
 	UserAgent string
@@ -145,7 +150,15 @@ type Provider struct {
 	callToken      string
 	apiBaseURL     string
 	conversationID string
-	callHash       string
+
+	hashMu     sync.Mutex
+	hashes     []string
+	hashHealth []hashHealth
+}
+
+type hashHealth struct {
+	failures      int
+	cooldownUntil time.Time
 }
 
 var _ transport.MultiTurnCredentialsProvider = (*Provider)(nil)
@@ -154,7 +167,7 @@ var _ transport.MultiTurnCredentialsProvider = (*Provider)(nil)
 func New(cfg Config) (*Provider, error) {
 	cfg.AccessToken = strings.TrimSpace(cfg.AccessToken)
 	cfg.CallLink = strings.TrimSpace(cfg.CallLink)
-	if cfg.AccessToken == "" && cfg.CallLink == "" {
+	if cfg.AccessToken == "" && cfg.CallLink == "" && len(cfg.CallLinks) == 0 {
 		return nil, errors.New("turnvk: нужен VK access token или ссылка на звонок")
 	}
 	if cfg.UserAgent == "" {
@@ -185,14 +198,54 @@ func New(cfg Config) (*Provider, error) {
 	if p.now == nil {
 		p.now = time.Now
 	}
-	if cfg.CallLink != "" {
-		hash, err := NormalizeCallLink(cfg.CallLink)
+	if cfg.AccessToken == "" {
+		hashes, err := collectCallHashes(cfg)
 		if err != nil {
 			return nil, err
 		}
-		p.callHash = hash
+		if len(hashes) == 0 {
+			return nil, errors.New("turnvk: нужен хотя бы один хеш звонка VK")
+		}
+		p.hashes = hashes
+		p.hashHealth = make([]hashHealth, len(hashes))
 	}
 	return p, nil
+}
+
+// collectCallHashes normalizes, validates and deduplicates all configured
+// links. Only hashes are retained, so call links never appear in errors.
+func collectCallHashes(cfg Config) ([]string, error) {
+	raw := append([]string(nil), cfg.CallLinks...)
+	if cfg.CallLink != "" {
+		raw = append(raw, cfg.CallLink)
+	}
+	seen := make(map[string]struct{}, len(raw))
+	hashes := make([]string, 0, len(raw))
+	for _, item := range raw {
+		for _, part := range splitCallLinks(item) {
+			hash, err := NormalizeCallLink(part)
+			if err != nil {
+				return nil, err
+			}
+			if _, dup := seen[hash]; dup {
+				continue
+			}
+			seen[hash] = struct{}{}
+			hashes = append(hashes, hash)
+		}
+	}
+	return hashes, nil
+}
+
+func splitCallLinks(raw string) []string {
+	return strings.FieldsFunc(raw, func(r rune) bool {
+		switch r {
+		case '\r', '\n', ',', ';':
+			return true
+		default:
+			return false
+		}
+	})
 }
 
 // GetCredentials implements transport.TurnCredentialsProvider.
@@ -202,7 +255,9 @@ func (p *Provider) GetCredentials(ctx context.Context) (transport.TurnCredential
 
 // GetCredentialsForStream issues an independent credential set for one stream.
 // VK aggressively limits parallel allocations on a single credential, so the
-// stream pool must ask for a fresh set per stream.
+// stream pool must ask for a fresh set per stream. With multiple call links the
+// initial link is chosen round-robin by stream ID; a dead or captcha-protected
+// call is temporarily skipped and the next link is tried.
 func (p *Provider) GetCredentialsForStream(ctx context.Context, streamID int) (transport.TurnCredentials, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -213,7 +268,88 @@ func (p *Provider) GetCredentialsForStream(ctx context.Context, streamID int) (t
 	if p.cfg.AccessToken != "" {
 		return p.tokenFlow(ctx)
 	}
-	return p.hashFlow(ctx)
+	indexes := p.orderedHashIndexes(streamID)
+	if len(indexes) == 0 {
+		return transport.TurnCredentials{}, errors.New("turnvk: не задан хеш звонка VK")
+	}
+	errs := make([]error, 0, len(indexes))
+	for _, idx := range indexes {
+		creds, err := p.hashFlow(ctx, p.hashes[idx])
+		if err == nil {
+			p.noteHashSuccess(idx)
+			return creds, nil
+		}
+		if ctx.Err() != nil {
+			return transport.TurnCredentials{}, ctx.Err()
+		}
+		if IsFlood(err) {
+			// Flood control is global: trying the remaining links only burns
+			// the cooldown budget and can escalate the restriction.
+			return transport.TurnCredentials{}, fmt.Errorf("turnvk: VK flood-control, повторите позже: %w", err)
+		}
+		p.noteHashFailure(idx, err)
+		errs = append(errs, fmt.Errorf("turnvk: VK-ссылка #%d: %w", idx+1, err))
+	}
+	if len(errs) == 1 {
+		return transport.TurnCredentials{}, errs[0]
+	}
+	return transport.TurnCredentials{}, fmt.Errorf("turnvk: ни одна из %d VK-ссылок не выдала TURN-учётки: %w", len(errs), errors.Join(errs...))
+}
+
+// orderedHashIndexes rotates the configured calls by stream ID and puts
+// cooling links at the end. If every link is cooling they are still tried, so
+// the pool can recover without restarting the client.
+func (p *Provider) orderedHashIndexes(streamID int) []int {
+	p.hashMu.Lock()
+	defer p.hashMu.Unlock()
+	n := len(p.hashes)
+	if n == 0 {
+		return nil
+	}
+	start := (streamID - 1) % n
+	now := p.now()
+	ready := make([]int, 0, n)
+	cooling := make([]int, 0, n)
+	for off := 0; off < n; off++ {
+		idx := (start + off) % n
+		if p.hashHealth[idx].cooldownUntil.After(now) {
+			cooling = append(cooling, idx)
+		} else {
+			ready = append(ready, idx)
+		}
+	}
+	return append(ready, cooling...)
+}
+
+func (p *Provider) noteHashSuccess(idx int) {
+	p.hashMu.Lock()
+	if idx >= 0 && idx < len(p.hashHealth) {
+		p.hashHealth[idx] = hashHealth{}
+	}
+	p.hashMu.Unlock()
+}
+
+func (p *Provider) noteHashFailure(idx int, err error) {
+	if idx < 0 {
+		return
+	}
+	wait := 5 * time.Minute
+	if !IsCaptcha(err) {
+		wait = 30 * time.Second
+	}
+	p.hashMu.Lock()
+	if idx < len(p.hashHealth) {
+		st := &p.hashHealth[idx]
+		st.failures++
+		if !IsCaptcha(err) {
+			wait = 30 * time.Second << min(st.failures-1, 4)
+			if wait > 5*time.Minute {
+				wait = 5 * time.Minute
+			}
+		}
+		st.cooldownUntil = p.now().Add(wait)
+	}
+	p.hashMu.Unlock()
 }
 
 func (p *Provider) tokenFlow(ctx context.Context) (transport.TurnCredentials, error) {
@@ -270,16 +406,12 @@ func (p *Provider) ensureCall(ctx context.Context) (string, string, string, erro
 		"application_key":        {okApplicationKey},
 		"session_key":            {sessionKey},
 	}
-	raw, err := p.okCall(ctx, apiBase, form)
-	if err != nil {
+	if _, err := p.okCall(ctx, apiBase, form); err != nil {
 		return "", "", "", err
 	}
 	p.callToken = callToken
 	p.apiBaseURL = apiBase
 	p.conversationID = conversationID
-	if hash := joinHashFromPayload(raw); hash != "" {
-		p.callHash = hash
-	}
 	return p.callToken, p.apiBaseURL, p.conversationID, nil
 }
 
@@ -342,13 +474,13 @@ func (p *Provider) openOKSession(ctx context.Context, apiBase, callToken string,
 
 // hashFlow is the anonymous "join by link" path. It needs no VK login, but VK
 // may answer with a captcha; in that case the caller must use token mode.
-func (p *Provider) hashFlow(ctx context.Context) (transport.TurnCredentials, error) {
-	if p.callHash == "" {
+func (p *Provider) hashFlow(ctx context.Context, callHash string) (transport.TurnCredentials, error) {
+	if callHash == "" {
 		return transport.TurnCredentials{}, errors.New("turnvk: не задан хеш звонка VK")
 	}
 	deviceID := randomHex(16)
 	name := randomName()
-	linkURL := "https://vk.ru/call/join/" + p.callHash
+	linkURL := "https://vk.ru/call/join/" + callHash
 
 	step1 := neturl.Values{
 		"v":          {p.cfg.VKMeVersion},
@@ -412,7 +544,7 @@ func (p *Provider) hashFlow(ctx context.Context) (transport.TurnCredentials, err
 	}
 
 	joinForm := neturl.Values{
-		"joinLink":        {p.callHash},
+		"joinLink":        {callHash},
 		"isVideo":         {"false"},
 		"protocolVersion": {"5"},
 		"anonymToken":     {okToken},
@@ -730,17 +862,6 @@ func validateAPIBase(raw string, allowInsecure bool) error {
 		return nil
 	}
 	return fmt.Errorf("turnvk: недопустимый хост api_base_url %q", host)
-}
-
-func joinHashFromPayload(raw map[string]any) string {
-	for _, key := range []string{"join_link", "joinLink", "link"} {
-		if value := lookupString(raw, key); value != "" {
-			if hash, err := NormalizeCallLink(value); err == nil {
-				return hash
-			}
-		}
-	}
-	return ""
 }
 
 func lookupMap(raw map[string]any, key string) map[string]any {

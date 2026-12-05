@@ -14,14 +14,16 @@ import (
 )
 
 type fixture struct {
-	mu       sync.Mutex
-	requests []string
-	forms    []map[string]string
-	counter  int
-	captcha  bool
-	flood    bool
-	lastForm map[string]string
-	lastPath string
+	mu           sync.Mutex
+	requests     []string
+	forms        []map[string]string
+	counter      int
+	captcha      bool
+	flood        bool
+	badLinks     map[string]bool
+	captchaLinks map[string]bool
+	lastForm     map[string]string
+	lastPath     string
 }
 
 func (f *fixture) next() int {
@@ -57,6 +59,35 @@ func (f *fixture) snapshot() []string {
 	return append([]string(nil), f.requests...)
 }
 
+func (f *fixture) links() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, 0, len(f.forms))
+	for _, form := range f.forms {
+		if link := form["link"]; link != "" {
+			out = append(out, link)
+		}
+	}
+	return out
+}
+
+func (f *fixture) linkFailure(link string) (bad, captcha bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for marker := range f.badLinks {
+		if strings.Contains(link, marker) {
+			bad = true
+			break
+		}
+	}
+	for marker := range f.captchaLinks {
+		if strings.Contains(link, marker) {
+			return true, true
+		}
+	}
+	return bad, false
+}
+
 func newFixtureServer(t *testing.T, f *fixture) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +116,14 @@ func newFixtureServer(t *testing.T, f *fixture) *httptest.Server {
 				},
 			})
 		case strings.HasSuffix(r.URL.Path, "/method/auth.getAnonymToken"):
+			if bad, captcha := f.linkFailure(form["link"]); bad {
+				if captcha {
+					_, _ = w.Write([]byte(`{"error":{"error_code":14,"error_msg":"Captcha needed"}}`))
+				} else {
+					_, _ = w.Write([]byte(`{"error":{"error_code":15,"error_msg":"Call unavailable"}}`))
+				}
+				return
+			}
 			if f.captcha {
 				_, _ = w.Write([]byte(`{"error":{"error_code":14,"error_msg":"Captcha needed","redirect_uri":"https://vk.example/captcha","captcha_sid":"sid"}}`))
 				return
@@ -224,6 +263,119 @@ func TestHashFlowUsesJoinLink(t *testing.T) {
 	}
 	if link != "https://vk.ru/call/join/abcDEF123" {
 		t.Fatalf("link = %q", link)
+	}
+}
+
+func TestMultipleHashLinksRotateAndFallBack(t *testing.T) {
+	f := &fixture{badLinks: map[string]bool{"deadHashA": true}}
+	srv := newFixtureServer(t, f)
+	defer srv.Close()
+
+	p, err := New(Config{
+		CallLink:          "https://vk.com/call/join/deadHashA\nliveHashB,https://vk.com/call/join/liveHashC",
+		VKMeBase:          srv.URL,
+		OKAPIBase:         srv.URL,
+		AllowInsecureHTTP: true,
+		MinSpacing:        time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if len(p.hashes) != 3 {
+		t.Fatalf("hashes = %v, want 3 unique links", p.hashes)
+	}
+
+	first, err := p.GetCredentialsForStream(t.Context(), 1)
+	if err != nil {
+		t.Fatalf("stream 1: %v", err)
+	}
+	second, err := p.GetCredentialsForStream(t.Context(), 2)
+	if err != nil {
+		t.Fatalf("stream 2: %v", err)
+	}
+	third, err := p.GetCredentialsForStream(t.Context(), 3)
+	if err != nil {
+		t.Fatalf("stream 3: %v", err)
+	}
+	if first.Username == "" || second.Username == "" || third.Username == "" {
+		t.Fatalf("empty credentials: %+v %+v %+v", first, second, third)
+	}
+	if first.Username == second.Username || second.Username == third.Username {
+		t.Fatalf("credentials must be independent per stream")
+	}
+
+	links := f.links()
+	if countSubstring(links, "deadHashA") != 1 {
+		t.Fatalf("dead link must be tried once then cooled down, links=%v", links)
+	}
+	if countSubstring(links, "liveHashB") == 0 || countSubstring(links, "liveHashC") == 0 {
+		t.Fatalf("healthy links were not used: %v", links)
+	}
+}
+
+func TestCaptchaLinkIsSkippedForTheNextHash(t *testing.T) {
+	f := &fixture{captchaLinks: map[string]bool{"captchaHashA": true}}
+	srv := newFixtureServer(t, f)
+	defer srv.Close()
+
+	p, err := New(Config{
+		CallLinks:         []string{"captchaHashA", "healthyHashB"},
+		VKMeBase:          srv.URL,
+		OKAPIBase:         srv.URL,
+		AllowInsecureHTTP: true,
+		MinSpacing:        time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	creds, err := p.GetCredentialsForStream(t.Context(), 1)
+	if err != nil {
+		t.Fatalf("captcha on one call must not break the pool: %v", err)
+	}
+	if creds.Username == "" {
+		t.Fatal("empty credentials")
+	}
+	if got := countSubstring(f.links(), "captchaHashA"); got != 1 {
+		t.Fatalf("captcha call used %d times, want 1: %v", got, f.links())
+	}
+	// The captcha-protected call stays in cooldown for the next stream.
+	if _, err := p.GetCredentialsForStream(t.Context(), 2); err != nil {
+		t.Fatalf("stream 2: %v", err)
+	}
+	if got := countSubstring(f.links(), "captchaHashA"); got != 1 {
+		t.Fatalf("cooling captcha call was retried: %v", f.links())
+	}
+}
+
+func TestAllHashLinksFailingDoesNotLeakHashes(t *testing.T) {
+	const hashA = "deadSecretHashA"
+	const hashB = "deadSecretHashB"
+	f := &fixture{badLinks: map[string]bool{hashA: true, hashB: true}}
+	srv := newFixtureServer(t, f)
+	defer srv.Close()
+
+	p, err := New(Config{
+		CallLink:          hashA + "\n" + hashB,
+		VKMeBase:          srv.URL,
+		OKAPIBase:         srv.URL,
+		AllowInsecureHTTP: true,
+		MinSpacing:        time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	_, err = p.GetCredentials(t.Context())
+	if err == nil {
+		t.Fatal("expected error when every call link is dead")
+	}
+	if strings.Contains(err.Error(), hashA) || strings.Contains(err.Error(), hashB) {
+		t.Fatalf("error leaks a call hash: %v", err)
+	}
+	if got := countSubstring(f.links(), hashA); got != 1 {
+		t.Fatalf("hash A calls = %d, want 1", got)
+	}
+	if got := countSubstring(f.links(), hashB); got != 1 {
+		t.Fatalf("hash B calls = %d, want 1", got)
 	}
 }
 
@@ -425,6 +577,16 @@ func countRequest(requests []string, method string) int {
 	n := 0
 	for _, r := range requests {
 		if strings.HasSuffix(r, "|"+method) {
+			n++
+		}
+	}
+	return n
+}
+
+func countSubstring(values []string, needle string) int {
+	n := 0
+	for _, value := range values {
+		if strings.Contains(value, needle) {
 			n++
 		}
 	}

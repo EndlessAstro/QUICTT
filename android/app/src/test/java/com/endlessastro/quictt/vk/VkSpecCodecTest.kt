@@ -43,6 +43,33 @@ class VkSpecCodecTest {
     }
 
     @Test
+    fun multipleLinksRoundTripAndDeduplicate() {
+        val encoded = VkSpecCodec.linkJson(
+            "abc123\nhttps://vk.com/call/join/def456, abc123; xyz789"
+        )
+        val spec = VkSpecCodec.parse(encoded)
+        assertNotNull(spec)
+        assertEquals(
+            listOf("abc123", "https://vk.com/call/join/def456", "xyz789"),
+            spec!!.callLinks
+        )
+    }
+
+    @Test
+    fun parsesLegacyArrayAndNewlineForms() {
+        val fromArray = VkSpecCodec.parse("""{"vk_call_links":["hashA","hashB"]}""")
+        assertEquals(listOf("hashA", "hashB"), fromArray!!.callLinks)
+
+        val fromNewlines = VkSpecCodec.parse("""{"vk_call_link":"hashA\nhashB"}""")
+        assertEquals(listOf("hashA", "hashB"), fromNewlines!!.callLinks)
+
+        val merged = VkSpecCodec.parse(
+            """{"vk_call_link":"hashA","vk_call_links":["hashB","hashA"]}"""
+        )
+        assertEquals(listOf("hashA", "hashB"), merged!!.callLinks)
+    }
+
+    @Test
     fun tokenJsonDoesNotLeakIntoParsedCallLink() {
         val spec = VkSpecCodec.parse(VkSpecCodec.tokenJson("secret-token-value-123456"))
         assertNotNull(spec)
