@@ -1,7 +1,7 @@
 # Статус проекта QUICTT
 
-**Статус:** Phase 6 реализована, подготовлен релиз `v0.3.0` (требуется боевая проверка VK на устройстве пользователя и тег)
-**Последний этап:** Этап 6.1–6.7 (`core/turnvk` + мульти-хеши, мульти-креды, Android VK WebView, SRTP, WebUI/QR, документация)
+**Статус:** Phase 6 реализована, релиз [`v0.3.0`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.0) опубликован (осталась боевая проверка VK на устройстве пользователя)
+**Последний этап:** Этап 6.1–6.7 (`core/turnvk` + мульти-хеши, мульти-креды, Android VK WebView, SRTP, WebUI/QR, документация, релиз)
 
 ---
 
@@ -50,5 +50,11 @@
 - `go build ./...`, `go vet ./...`, `go test -count=1 ./...` — PASS.
 - Кросс-сборка `linux/arm64`, `linux/amd64`, `linux/armv7` (GOARM=7), `linux/mipsel` (GOMIPS=softfloat) — PASS.
 - `npm run build` в `webui/` — PASS (Svelte-бандл собран в `server/api/dist`).
-- Android-сборка и `go test -race` — только в GitHub Actions (локально нет Android SDK и cgo).
+- Android-сборка и `go test -race` выполняются в GitHub Actions (локально нет Android SDK и cgo).
 - Персональные данные не добавлены: примеры только `203.0.113.10` / `myrouter.netcraze.pro`; токены VK в профили/QR/логи не попадают.
+
+## CI и релиз
+
+- GitHub Actions на коммите `b24361f` (ветка `main`): **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests** (включая `go test -race` и кросс-компиляцию), **Build Entware packages**, **Build Android Client** — все зелёные.
+- Релиз [`v0.3.0`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.0) опубликован: подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh` и `SHA256SUMS.txt`.
+- Осталось: боевая проверка VK Calls TURN (`hash` с несколькими звонками и `token`) на аккаунте/сети пользователя.

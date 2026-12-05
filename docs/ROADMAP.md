@@ -266,5 +266,5 @@
 - [x] **Step 4:** Тесты: ротация и fallback, капча-звонок в cooldown, отказ всех звонков без утечки хешей, дедупликация и лимит 16.
 
 ### Task 6.6: Тесты, документация, релиз
-- [ ] `go test -race ./...`, `go vet ./...`, сборка WebUI и Android (Go-тесты, `go vet`, `gofmt`, WebUI-сборка и кросс-сборки `arm64`/`armv7`/`mipsel`/`amd64` пройдены локально; `-race` и Android — в CI из-за отсутствия cgo/SDK на Windows).
-- [x] Обновить `docs/TURN_PROVIDERS.md`, `README.md`, `CHANGELOG.md`; подготовить релиз `v0.3.0` (тег публикует пользователь).
+- [x] `go test -race ./...`, `go vet ./...`, сборка WebUI и Android — зелёные в GitHub Actions (на коммите `b24361f`); локально пройдены `gofmt`, `go build/vet/test`, WebUI-сборка и кросс-сборки `arm64`/`armv7`/`mipsel`/`amd64`.
+- [x] Обновить `docs/TURN_PROVIDERS.md`, `README.md`, `CHANGELOG.md`; релиз [`v0.3.0`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.0) опубликован (APK, IPK, бинарники, `SHA256SUMS.txt`).
