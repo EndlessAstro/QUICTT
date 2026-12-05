@@ -18,7 +18,7 @@ import (
 	"github.com/EndlessAstro/QUICTT/core/turnvk"
 )
 
-const version = "0.3.3"
+const version = "0.3.4"
 
 // SocketProtector marks outbound socket file descriptors so Android VpnService
 // excludes them from the active VPN tunnel route.

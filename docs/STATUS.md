@@ -1,7 +1,7 @@
 # Статус проекта QUICTT
 
-**Статус:** Phase 6 + 6.1 + 6.2 реализованы, релиз [`v0.3.3`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.3) опубликован (VK Teams как основной режим, параллельный дозвон пула и расширенная диагностика TURN; осталась боевая проверка на устройстве пользователя)
-**Последний этап:** Этап 6.3 (параллельный дозвон потоков, логи `TURN allocate/allocated`, увеличенные таймауты подключения), релиз `v0.3.3`
+**Статус:** Phase 6 + 6.1 + 6.2 + 6.3 реализованы, релиз [`v0.3.4`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.4) опубликован (VK Teams как основной режим, параллельный дозвон пула, диагностика TURN и возвращённая генерация VK-хеша; осталась боевая проверка на устройстве пользователя)
+**Последний этап:** Этап 6.4 (кнопка «Сгенерировать VK-хеш» в Web UI, интеграционный тест TURN+SRTP), релиз `v0.3.4`
 
 ---
 
@@ -20,6 +20,7 @@
 | **Этап 6.1** | VK Teams (анонимный гость) + исправления Android/WebUI | **ГОТОВО, релиз `v0.3.1`** | `core/turnvk/teams.go` (гость VK Teams → свой звонок → TURN-учётки), маркер `vkteams`, исправлен импорт `vk` из QR, кнопка «Сохранить VK-настройки», логин VK в `VkLoginActivity`. |
 | **Этап 6.2** | Автопереход `error 960` → VK Teams | **ГОТОВО, релиз `v0.3.2`** | VK отключил анонимные звонки (`error 960`). Провайдер распознаёт ошибку, пропускает мёртвые хеши на 30 минут и сам получает учётки через VK Teams; Web UI подставляет маркер `vkteams` вместо нерабочего хеша. |
 | **Этап 6.3** | Параллельный дозвон пула + диагностика TURN | **ГОТОВО, релиз `v0.3.3`** | Потоки дозваниваются параллельно (один медленный релей больше не отменяет остальные `context canceled`), добавлены логи `TURN allocate`/`TURN allocated`, handshake 15 с, бюджет подключения 45 с, ошибка подсказывает про UDP-порт/фаервол/CGNAT; исправлен вход в VK (`display=page`). |
+| **Этап 6.4** | Возврат генерации VK-хеша + тест TURN+SRTP | **ГОТОВО, релиз `v0.3.4`** | В Web UI снова есть кнопка «Сгенерировать VK-хеш» (`POST /api/vk/teams/call?mint=1` → `join_link`), рядом с «Включить VK Teams (авто)». Добавлен `TestTURNSRTPThroughRelayConnects`, подтверждающий, что сервер принимает SRTP-пакеты через релей. |
 
 ---
 
@@ -49,9 +50,9 @@
 
 ---
 
-## Последняя локальная проверка (2026-12-06, Phase 6.3)
+## Последняя локальная проверка (2026-12-06, Phase 6.4)
 
-- `gofmt -l .` — чисто, `go build ./...`, `go vet ./...`, `go test -count=1 ./...` — PASS (включая новый `TestStreamsDialInParallel`).
+- `gofmt -l .` — чисто, `go build ./...`, `go vet ./...`, `go test -count=1 ./...` — PASS (включая `TestStreamsDialInParallel` и `TestTURNSRTPThroughRelayConnects`).
 - Кросс-сборки `linux/arm64`, `linux/mipsle` (softfloat), `linux/armv7` — PASS.
 - `npm.cmd run build` в `webui/` — PASS (Svelte-бандл собран в `server/api/dist`).
 - Android-сборка и `go test -race` выполняются в GitHub Actions (локально нет Android SDK и cgo).
@@ -59,6 +60,6 @@
 
 ## CI и релиз
 
-- GitHub Actions на `v0.3.3`: **Release** (Verify Go Test Suite + Build Entware + Build Android APK), **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests**, **Build Entware packages**, **Build Android Client** — проверяются в этом релизе; Kotlin unit-тесты и APK собираются там же.
-- Релиз [`v0.3.3`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.3): подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh` и `SHA256SUMS.txt`.
-- Осталось: боевая проверка на устройстве пользователя — автопереход с хешей на VK Teams, чистый режим VK Teams, `token`, импорт QR.
+- GitHub Actions на `v0.3.4`: **Release** (Verify Go Test Suite + Build Entware + Build Android APK), **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests**, **Build Entware packages**, **Build Android Client** — проверяются в этом релизе; Kotlin unit-тесты и APK собираются там же.
+- Релиз [`v0.3.4`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.4): подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh` и `SHA256SUMS.txt`.
+- Осталось: боевая проверка на устройстве пользователя — автопереход с хешей на VK Teams, чистый режим VK Teams, `token`, импорт QR; отдельно — доступность UDP-порта сервера из интернета (по логам TURN-аллокация проходит, сервер не отвечает).

@@ -13,6 +13,7 @@
   let qrSvg = '';
   let loading = false;
   let generatingVk = false;
+  let generatingHash = false;
   let error = '';
   let copied = false;
 
@@ -52,12 +53,12 @@
     }
   }
 
-  async function generateVkHash() {
+  async function enableVkTeams() {
     generatingVk = true;
     error = '';
     try {
       const res = await apiPost('/api/vk/teams/call', {});
-      const link = (res.vk || res.join_link || '').trim();
+      const link = (res.vk || '').trim();
       if (!link) throw new Error('Сервер не вернул VK-режим');
       vkOverride = vkOverride.trim() ? `${vkOverride.trim()}\n${link}` : link;
       await refreshURI();
@@ -65,6 +66,22 @@
       error = e.message;
     } finally {
       generatingVk = false;
+    }
+  }
+
+  async function generateVkHash() {
+    generatingHash = true;
+    error = '';
+    try {
+      const res = await apiPost('/api/vk/teams/call?mint=1', {});
+      const link = (res.join_link || '').trim();
+      if (!link) throw new Error('Сервер не вернул хеш звонка');
+      vkOverride = vkOverride.trim() ? `${vkOverride.trim()}\n${link}` : link;
+      await refreshURI();
+    } catch (e) {
+      error = e.message;
+    } finally {
+      generatingHash = false;
     }
   }
 
@@ -120,13 +137,22 @@
         ></textarea>
         <button type="button" class="btn btn-sm" on:click={refreshURI}>Обновить</button>
       </div>
-      <div style="display:flex;justify-content:flex-end;margin-top:0.35rem;">
+      <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.35rem;">
+        <button
+          type="button"
+          class="btn btn-sm"
+          disabled={generatingHash}
+          on:click={generateVkHash}
+          title="Создать звонок VK Teams на сервере и подставить его хеш (join_link) в профиль"
+        >
+          {generatingHash ? 'Генерация...' : 'Сгенерировать VK-хеш'}
+        </button>
         <button
           type="button"
           class="btn btn-sm"
           disabled={generatingVk}
-          on:click={generateVkHash}
-          title="VK отключил анонимные звонки, поэтому сервер подставит режим VK Teams: клиент сам создаст звонок и получит TURN-учётки"
+          on:click={enableVkTeams}
+          title="Подставить маркер vkteams: клиент сам создаст звонок и получит TURN-учётки (VK отключил анонимный вход по чужим ссылкам)"
         >
           {generatingVk ? 'Генерация...' : 'Включить VK Teams (авто)'}
         </button>
