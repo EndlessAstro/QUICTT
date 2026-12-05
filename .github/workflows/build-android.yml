@@ -53,7 +53,16 @@ jobs:
           gradle-version: '8.10.2'
 
       - name: Run Android Kotlin unit tests & build APKs
-        run: gradle -p android testDebugUnitTest assembleDebug assembleRelease --no-daemon --stacktrace
+        env:
+          QUICTT_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          QUICTT_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          QUICTT_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > /tmp/quictt-release.p12
+            export QUICTT_KEYSTORE_PATH=/tmp/quictt-release.p12
+          fi
+          gradle -p android testDebugUnitTest assembleDebug assembleRelease --no-daemon --stacktrace
 
       - name: Stage APK outputs
         run: |

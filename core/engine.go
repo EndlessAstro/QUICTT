@@ -48,15 +48,17 @@ type StreamDialFunc func(ctx context.Context, streamID int, mode transport.Mode,
 
 // EngineConfig configures a ClientEngine instance.
 type EngineConfig struct {
-	Profile       protocol.Profile
-	DeviceID      string
-	TurnProvider  transport.TurnCredentialsProvider
-	ProtectSocket transport.SocketProtector
-	Autopilot     transport.AutopilotConfig
-	OnDownlink    func([]byte)
-	OnStateChange func(EngineState)
-	OnLog         func(string)
-	DialStreamFn  StreamDialFunc
+	Profile        protocol.Profile
+	DeviceID       string
+	TurnProvider   transport.TurnCredentialsProvider
+	TurnTransport  string // "udp" (default) or "tcp"
+	RTPPayloadType uint8  // 111 (Opus audio, default) or 96 (H.264 video)
+	ProtectSocket  transport.SocketProtector
+	Autopilot      transport.AutopilotConfig
+	OnDownlink     func([]byte)
+	OnStateChange  func(EngineState)
+	OnLog          func(string)
+	DialStreamFn   StreamDialFunc
 }
 
 // ClientEngine manages QUICTT sessions, obfuscation, multi-stream TURN pooling,
@@ -251,12 +253,20 @@ func (e *ClientEngine) dialOneStream(
 		}
 	} else if active == transport.ModeTurn {
 		turnAddr := creds.URLs[(streamID-1)%len(creds.URLs)]
-		relay, relayCloser, dialErr := transport.DialTURNRelayProtected(ctx, turnAddr, creds, remoteAddr, e.gate, e.cfg.ProtectSocket)
+		turnProto := e.cfg.TurnTransport
+		if turnProto == "" {
+			turnProto = "udp"
+		}
+		relay, relayCloser, dialErr := transport.DialTURNRelayWithTransport(ctx, turnAddr, creds, remoteAddr, e.gate, e.cfg.ProtectSocket, turnProto)
 		if dialErr != nil {
 			return nil, dialErr
 		}
 		ssrc := randomUint32()
-		rtpConn, wrapErr := obfs.WrapRTPPacketConn(relay, ssrc, 111, e.obfsKey)
+		pt := e.cfg.RTPPayloadType
+		if pt == 0 {
+			pt = 111
+		}
+		rtpConn, wrapErr := obfs.WrapRTPPacketConn(relay, ssrc, pt, e.obfsKey)
 		if wrapErr != nil {
 			_ = relayCloser.Close()
 			return nil, wrapErr

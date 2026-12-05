@@ -1,11 +1,15 @@
 package com.endlessastro.quictt.ui
 
 import android.util.Size
+import android.view.MotionEvent
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
@@ -58,6 +62,7 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -83,7 +88,8 @@ fun LiveQrScannerDialog(
             setHints(
                 mapOf(
                     DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-                    DecodeHintType.TRY_HARDER to true
+                    DecodeHintType.TRY_HARDER to true,
+                    DecodeHintType.ALSO_INVERTED to true
                 )
             )
         }
@@ -94,6 +100,15 @@ fun LiveQrScannerDialog(
         val future = ProcessCameraProvider.getInstance(context)
         var provider: ProcessCameraProvider? = null
 
+        previewView.setOnTouchListener { view, event ->
+            if (event.action == MotionEvent.ACTION_UP) {
+                val point = previewView.meteringPointFactory.createPoint(event.x, event.y)
+                cameraRef?.cameraControl?.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
+                view.performClick()
+            }
+            true
+        }
+
         future.addListener({
             runCatching {
                 val p = future.get()
@@ -101,8 +116,17 @@ fun LiveQrScannerDialog(
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
+                val resSelector = ResolutionSelector.Builder()
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            Size(1280, 720),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                        )
+                    )
+                    .build()
+
                 val analysis = ImageAnalysis.Builder()
-                    .setTargetResolution(Size(1280, 720))
+                    .setResolutionSelector(resSelector)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
 
@@ -148,14 +172,13 @@ fun LiveQrScannerDialog(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Darkened overlay with clear centered scan frame
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
             ) {
                 drawRect(Color.Black.copy(alpha = 0.56f))
-                val side = minOf(size.width, size.height) * 0.66f
+                val side = minOf(size.width, size.height) * 0.68f
                 val left = (size.width - side) / 2f
                 val top = (size.height - side) / 2f
                 val rect = Rect(left, top, left + side, top + side)
@@ -195,7 +218,7 @@ fun LiveQrScannerDialog(
                         shape = RoundedCornerShape(20.dp)
                     ) {
                         Text(
-                            text = "Наведите камеру на QR-код профиля",
+                            text = "Наведите камеру на QR (тап — фокус)",
                             color = Color.White,
                             style = MaterialTheme.typography.labelLarge,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
@@ -246,15 +269,18 @@ fun LiveQrScannerDialog(
 private fun decodeYuvQr(reader: MultiFormatReader, image: ImageProxy): String? {
     val plane = image.planes.firstOrNull() ?: return null
     val buffer = plane.buffer
-    val data = ByteArray(buffer.remaining())
-    buffer.get(data)
-
+    buffer.rewind()
     val rowStride = plane.rowStride
     val height = image.height
     val width = minOf(image.width, rowStride)
-    if (width <= 0 || height <= 0) return null
+    if (width <= 0 || height <= 0 || rowStride <= 0) return null
 
-    // Full-frame attempt is reliable for angled / close QR codes without expensive rotations.
+    // Guard against truncated final stride bytes on some Camera2 drivers.
+    val needed = rowStride * height
+    val rem = buffer.remaining()
+    val data = ByteArray(maxOf(needed, rem))
+    buffer.get(data, 0, rem)
+
     val source = PlanarYUVLuminanceSource(
         data,
         rowStride,
@@ -265,8 +291,13 @@ private fun decodeYuvQr(reader: MultiFormatReader, image: ImageProxy): String? {
         height,
         false
     )
+    runCatching {
+        return reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
+    }.also {
+        reader.reset()
+    }
     return runCatching {
-        reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
+        reader.decodeWithState(BinaryBitmap(GlobalHistogramBinarizer(source))).text
     }.getOrNull().also {
         reader.reset()
     }

@@ -29,6 +29,10 @@ data class AppSettings(
     val turnProviderUrl: String = "",
     val turnProviderToken: String = "",
     val externalTurnAuthority: String = "",
+    val turnTransport: String = "udp",
+    val rtpPayloadType: Int = 111,
+    val turnStreams: Int = 6,
+    val dnsPreset: String = "auto",
     val splitTunnelEnabled: Boolean = false,
     val excludedPackages: Set<String> = emptySet(),
     val wifiAutoPauseEnabled: Boolean = false,
@@ -38,6 +42,14 @@ data class AppSettings(
 
     fun hasTurnConfigured(): Boolean =
         turnUris.isNotBlank() || turnProviderUrl.isNotBlank() || externalTurnAuthority.isNotBlank()
+
+    fun resolvedDnsList(serverDefaults: List<String>): List<String> = when (dnsPreset) {
+        "cloudflare" -> listOf("1.1.1.1", "1.0.0.1")
+        "yandex" -> listOf("77.88.8.8", "77.88.8.1")
+        "google" -> listOf("8.8.8.8", "8.8.4.4")
+        "adguard" -> listOf("94.140.14.14", "94.140.15.15")
+        else -> serverDefaults
+    }
 }
 
 @Serializable

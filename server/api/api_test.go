@@ -3,9 +3,13 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -391,5 +395,24 @@ func TestAPILogsUpdatesAndWebSocket(t *testing.T) {
 	}
 	if !sawLog {
 		t.Fatal("did not receive live log frame over WebSocket")
+	}
+}
+
+func TestVerifySHA256FromSumsAndArchSuffix(t *testing.T) {
+	if got := entwareArchSuffix("arm64"); got != "_aarch64-3.10.ipk" {
+		t.Fatalf("unexpected arm64 suffix: %s", got)
+	}
+	tmp := filepath.Join(t.TempDir(), "quictt_0.2.1_aarch64-3.10.ipk")
+	content := []byte("sample-ipk-payload")
+	if err := os.WriteFile(tmp, content, 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	sum := sha256.Sum256(content)
+	sumsTxt := hex.EncodeToString(sum[:]) + "  quictt_0.2.1_aarch64-3.10.ipk\n"
+	if err := verifySHA256FromSums(tmp, "quictt_0.2.1_aarch64-3.10.ipk", sumsTxt); err != nil {
+		t.Fatalf("verifySHA256FromSums valid failed: %v", err)
+	}
+	if err := verifySHA256FromSums(tmp, "quictt_0.2.1_aarch64-3.10.ipk", "000000  quictt_0.2.1_aarch64-3.10.ipk\n"); err == nil {
+		t.Fatal("expected checksum mismatch error")
 	}
 }

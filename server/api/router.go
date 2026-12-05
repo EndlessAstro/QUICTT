@@ -150,6 +150,7 @@ func (s *Server) buildHandler() http.Handler {
 
 	mux.Handle("GET /api/logs", s.requireAuth(http.HandlerFunc(s.handleGetLogs)))
 	mux.Handle("GET /api/updates", s.requireAuth(http.HandlerFunc(s.handleCheckUpdates)))
+	mux.Handle("POST /api/updates/apply", s.requireAuth(http.HandlerFunc(s.handleApplyUpdate)))
 	mux.Handle("GET /api/ws", s.requireAuth(http.HandlerFunc(s.handleWS)))
 
 	mux.Handle("/", newStaticHandler())
@@ -605,6 +606,7 @@ func (s *Server) handleCheckUpdates(w http.ResponseWriter, r *http.Request) {
 		"current_version":  s.runtime.Version,
 		"latest_version":   release.TagName,
 		"update_available": updateAvailable,
+		"can_self_update":  canSelfUpdateEntware(),
 		"release_url":      release.HTMLURL,
 		"published_at":     release.PublishedAt,
 		"notes":            release.Body,

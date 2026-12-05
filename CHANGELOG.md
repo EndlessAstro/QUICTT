@@ -2,6 +2,18 @@
 
 Все значимые изменения в проекте QUICTT фиксируются в этом файле в формате [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
+## [0.2.1] - 2026-12-05
+
+### Added
+- **Автообновление сервера прямо из Web UI (`POST /api/updates/apply`):** во вкладке «Логи и обновления» при выходе новой версии появляется кнопка **«Установить vX.Y.Z»** — сервер скачивает `.ipk` под свою архитектуру Entware, проверяет SHA-256 и выполняет `opkg install --force-reinstall`.
+- **Постоянная подпись Android APK и монотонный `versionCode`:** настроена единая подпись через постоянный PKCS12 keystore в GitHub Secrets и расчёт `versionCode = major*10000 + minor*100 + patch`, чтобы обновления поверх прошлых сборок ставились без ошибки конфликта пакета.
+- **Расширенные настройки TURN и DNS на Android:** поддержка TURN over TCP (`turn.NewSTUNConn`) и TURN over UDP, выбор RTP-маскировки (Аудио Opus `111` / Видео H.264 `96`), ползунок количества потоков (`1..12`), готовые шаблоны провайдеров TURN (`coturn / VPS`, `Cloudflare TURN`, `HTTP WebRTC JSON`, `ContentProvider`), а также пресеты DNS с кнопкой живой проверки `UDP :53` («Проверить DNS»).
+- **Схема версионирования `x.y.z[-label]`** зафиксирована в [CONTRIBUTING.md](CONTRIBUTING.md); ранние `v0.1.0` и `v0.2.0` помечены в GitHub Releases как `Pre-release` (устаревшие).
+
+### Fixed
+- **Явная привязка IPv4 UDP (`udp4`):** при IPv4 адресе прослушивания (`0.0.0.0:56000`) демон принудительно открывает `udp4` вместо dual-stack `[::]:56000` для стабильной работы с Netfilter/IPv4 на роутерах Entware и вывода явной подсказки при занятости порта.
+- **Hardening Live CameraX QR-сканера:** добавлен фокус по нажатию (`FocusMeteringAction`), инверсный поиск (`ALSO_INVERTED`), резервный `GlobalHistogramBinarizer` и безопасное выделение Y-буфера для разных драйверов Camera2.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added

@@ -18,6 +18,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = AppRepository(application)
@@ -35,6 +38,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _turnTestStatus = MutableStateFlow<String?>(null)
     val turnTestStatus: StateFlow<String?> = _turnTestStatus.asStateFlow()
+
+    private val _dnsTestStatus = MutableStateFlow<String?>(null)
+    val dnsTestStatus: StateFlow<String?> = _dnsTestStatus.asStateFlow()
 
     init {
         refreshInstalledApps()
@@ -104,6 +110,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         turnProviderUrl: String,
         turnProviderToken: String,
         externalAuthority: String,
+        turnTransport: String,
+        rtpPayloadType: Int,
+        turnStreams: Int,
+        dnsPreset: String,
         wifiAutoPause: Boolean,
         trustedSsids: String
     ) {
@@ -113,12 +123,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 turnProviderUrl = turnProviderUrl.trim(),
                 turnProviderToken = turnProviderToken.trim(),
                 externalTurnAuthority = externalAuthority.trim(),
+                turnTransport = turnTransport,
+                rtpPayloadType = rtpPayloadType,
+                turnStreams = turnStreams.coerceIn(1, 12),
+                dnsPreset = dnsPreset,
                 wifiAutoPauseEnabled = wifiAutoPause,
                 trustedSsids = trustedSsids.trim()
             )
         }
         _turnTestStatus.value = null
         _toastMessage.value = "Настройки сохранены"
+    }
+
+    fun testDnsPreset(preset: String) {
+        val targetIp = when (preset) {
+            "cloudflare" -> "1.1.1.1"
+            "yandex" -> "77.88.8.8"
+            "google" -> "8.8.8.8"
+            "adguard" -> "94.140.14.14"
+            else -> "1.1.1.1"
+        }
+        _dnsTestStatus.value = "Проверка UDP :53 -> $targetIp..."
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                val query = byteArrayOf(
+                    0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                    0x07, 'e'.code.toByte(), 'x'.code.toByte(), 'a'.code.toByte(), 'm'.code.toByte(), 'p'.code.toByte(), 'l'.code.toByte(), 'e'.code.toByte(),
+                    0x03, 'o'.code.toByte(), 'r'.code.toByte(), 'g'.code.toByte(), 0x00,
+                    0x00, 0x01, 0x00, 0x01
+                )
+                val t0 = System.currentTimeMillis()
+                DatagramSocket().use { sock ->
+                    sock.soTimeout = 3000
+                    val addr = InetAddress.getByName(targetIp)
+                    sock.send(DatagramPacket(query, query.size, addr, 53))
+                    val buf = ByteArray(512)
+                    val resp = DatagramPacket(buf, buf.size)
+                    sock.receive(resp)
+                    val dt = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+                    "OK: $targetIp ответил за ${dt}мс (${resp.length}B)"
+                }
+            }
+            _dnsTestStatus.value = res.getOrElse { "Ошибка DNS ($targetIp): ${it.message}" }
+        }
     }
 
     fun testTurnProvider(

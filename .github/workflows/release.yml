@@ -102,8 +102,8 @@ jobs:
           QUICTT_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > /tmp/quictt-release.jks
-            export QUICTT_KEYSTORE_PATH=/tmp/quictt-release.jks
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > /tmp/quictt-release.p12
+            export QUICTT_KEYSTORE_PATH=/tmp/quictt-release.p12
           fi
           gradle -p android testDebugUnitTest assembleRelease --no-daemon
           ver="${QUICTT_VERSION#v}"

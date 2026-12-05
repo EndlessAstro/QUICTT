@@ -16,7 +16,7 @@ import (
 	"github.com/EndlessAstro/QUICTT/core/transport"
 )
 
-const version = "0.2.0"
+const version = "0.2.1"
 
 // SocketProtector marks outbound socket file descriptors so Android VpnService
 // excludes them from the active VPN tunnel route.
@@ -160,12 +160,33 @@ type Controller struct {
 	protector    SocketProtector
 	turnProvider TurnProvider
 
-	mu           sync.Mutex
-	engine       *core.ClientEngine
-	engineCancel context.CancelFunc
-	tunFile      io.ReadWriteCloser
-	sink         PacketSink
-	tunDone      chan struct{}
+	mu                  sync.Mutex
+	turnTransport       string
+	rtpPayloadType      uint8
+	turnStreamsOverride int
+	engine              *core.ClientEngine
+	engineCancel        context.CancelFunc
+	tunFile             io.ReadWriteCloser
+	sink                PacketSink
+	tunDone             chan struct{}
+}
+
+// ConfigureRuntime applies mobile-specific TURN transport ("udp"/"tcp"), RTP payload type (111/96),
+// and stream pool count (1..12) before Connect is called.
+func (c *Controller) ConfigureRuntime(turnTransport string, rtpPayloadType int32, turnStreams int32) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t := strings.ToLower(strings.TrimSpace(turnTransport))
+	if t != "tcp" {
+		t = "udp"
+	}
+	c.turnTransport = t
+	if rtpPayloadType > 0 && rtpPayloadType <= 127 {
+		c.rtpPayloadType = uint8(rtpPayloadType)
+	}
+	if turnStreams >= 1 && turnStreams <= protocol.MaxTurnStreams {
+		c.turnStreamsOverride = int(turnStreams)
+	}
 }
 
 // NewController constructs a mobile Controller bound to Android callbacks.
@@ -206,14 +227,26 @@ func (c *Controller) connectWithDialer(uri string, modeOverride string, deviceID
 		turnAdapter = turnProviderAdapter{provider: c.turnProvider}
 	}
 
+	c.mu.Lock()
+	turnProto := c.turnTransport
+	rtpPT := c.rtpPayloadType
+	streamsOverride := c.turnStreamsOverride
+	c.mu.Unlock()
+
+	if streamsOverride >= 1 && streamsOverride <= protocol.MaxTurnStreams {
+		prof.TurnStreams = streamsOverride
+	}
+
 	eng, err := core.NewClientEngine(core.EngineConfig{
-		Profile:       prof,
-		DeviceID:      deviceID,
-		TurnProvider:  turnAdapter,
-		ProtectSocket: protectorFn,
-		Autopilot:     transport.DefaultAutopilotConfig(),
-		DialStreamFn:  dialFn,
-		OnDownlink:    c.handleDownlink,
+		Profile:        prof,
+		DeviceID:       deviceID,
+		TurnProvider:   turnAdapter,
+		TurnTransport:  turnProto,
+		RTPPayloadType: rtpPT,
+		ProtectSocket:  protectorFn,
+		Autopilot:      transport.DefaultAutopilotConfig(),
+		DialStreamFn:   dialFn,
+		OnDownlink:     c.handleDownlink,
 		OnStateChange: func(st core.EngineState) {
 			if c.listener != nil {
 				c.listener.OnStateChanged(string(st))

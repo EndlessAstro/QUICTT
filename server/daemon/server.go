@@ -107,13 +107,21 @@ func (s *Server) Start(ctx context.Context) error {
 		return fmt.Errorf("decode obfs_key: %w", err)
 	}
 
-	udpAddr, err := net.ResolveUDPAddr("udp", cfg.ListenAddr)
+	network := "udp"
+	if host, _, splitErr := net.SplitHostPort(cfg.ListenAddr); splitErr == nil {
+		if host == "" || host == "0.0.0.0" {
+			network = "udp4"
+		} else if ip := net.ParseIP(host); ip != nil && ip.To4() != nil {
+			network = "udp4"
+		}
+	}
+	udpAddr, err := net.ResolveUDPAddr(network, cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("resolve listen_addr %q: %w", cfg.ListenAddr, err)
 	}
-	rawConn, err := net.ListenUDP("udp", udpAddr)
+	rawConn, err := net.ListenUDP(network, udpAddr)
 	if err != nil {
-		return fmt.Errorf("listen udp %q: %w", cfg.ListenAddr, err)
+		return fmt.Errorf("listen udp %q (%s): %w (verify port is not used by another VPN daemon)", cfg.ListenAddr, network, err)
 	}
 
 	dual, err := obfs.WrapDualPacketConn(rawConn, obfsKey)

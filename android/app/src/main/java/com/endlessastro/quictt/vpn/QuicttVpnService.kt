@@ -159,6 +159,13 @@ class QuicttVpnService : VpnService() {
                 )
                 controller = ctrl
 
+                val settings = repo.settings.value
+                ctrl.configureRuntime(
+                    settings.turnTransport,
+                    settings.rtpPayloadType,
+                    settings.turnStreams
+                )
+
                 val pm = getSystemService(PowerManager::class.java)
                 if (pm != null) {
                     ctrl.setScreenOff(!pm.isInteractive)
@@ -198,8 +205,10 @@ class QuicttVpnService : VpnService() {
             .addAddress(auth.assignedIp, auth.prefixLen.coerceIn(8, 32))
             .addRoute("0.0.0.0", 0)
 
+        val settings = repo.settings.value
+        val candidateDns = settings.resolvedDnsList(auth.dnsServers)
         var addedDns = 0
-        for (dns in auth.dnsServers) {
+        for (dns in candidateDns) {
             val addr = runCatching { Inet4Address.getByName(dns) }.getOrNull()
             if (addr != null) {
                 builder.addDnsServer(dns)
@@ -213,7 +222,6 @@ class QuicttVpnService : VpnService() {
         // Always exclude our own app so QUIC/TURN/DNS sockets never loop into TUN.
         runCatching { builder.addDisallowedApplication(packageName) }
 
-        val settings = repo.settings.value
         if (settings.splitTunnelEnabled && settings.excludedPackages.isNotEmpty()) {
             for (pkg in settings.excludedPackages) {
                 if (pkg != packageName) {

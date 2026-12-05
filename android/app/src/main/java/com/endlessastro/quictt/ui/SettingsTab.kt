@@ -2,6 +2,8 @@ package com.endlessastro.quictt.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,16 +12,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -30,18 +37,26 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.endlessastro.quictt.BuildConfig
 import com.endlessastro.quictt.data.AppSettings
+import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsTab(
     settings: AppSettings,
     logs: List<String>,
     turnTestStatus: String?,
+    dnsTestStatus: String?,
     onSaveSettings: (
         turnUris: String,
         turnProviderUrl: String,
         turnProviderToken: String,
         externalAuthority: String,
+        turnTransport: String,
+        rtpPayloadType: Int,
+        turnStreams: Int,
+        dnsPreset: String,
         wifiAutoPause: Boolean,
         trustedSsids: String
     ) -> Unit,
@@ -51,6 +66,7 @@ fun SettingsTab(
         turnProviderToken: String,
         externalAuthority: String
     ) -> Unit,
+    onTestDnsPreset: (dnsPreset: String) -> Unit,
     onClearLogs: () -> Unit,
     onMessage: (String) -> Unit
 ) {
@@ -59,6 +75,10 @@ fun SettingsTab(
     var turnProviderUrl by remember { mutableStateOf(settings.turnProviderUrl) }
     var turnProviderToken by remember { mutableStateOf(settings.turnProviderToken) }
     var authority by remember { mutableStateOf(settings.externalTurnAuthority) }
+    var turnTransport by remember { mutableStateOf(settings.turnTransport) }
+    var rtpPayloadType by remember { mutableIntStateOf(settings.rtpPayloadType) }
+    var turnStreams by remember { mutableFloatStateOf(settings.turnStreams.toFloat()) }
+    var dnsPreset by remember { mutableStateOf(settings.dnsPreset) }
     var wifiPause by remember { mutableStateOf(settings.wifiAutoPauseEnabled) }
     var ssids by remember { mutableStateOf(settings.trustedSsids) }
 
@@ -67,6 +87,10 @@ fun SettingsTab(
         turnProviderUrl = settings.turnProviderUrl
         turnProviderToken = settings.turnProviderToken
         authority = settings.externalTurnAuthority
+        turnTransport = settings.turnTransport
+        rtpPayloadType = settings.rtpPayloadType
+        turnStreams = settings.turnStreams.toFloat()
+        dnsPreset = settings.dnsPreset
         wifiPause = settings.wifiAutoPauseEnabled
         ssids = settings.trustedSsids
     }
@@ -80,10 +104,49 @@ fun SettingsTab(
             Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Провайдер TURN-релеев (RFC 5766 / WebRTC ICE)",
+                        "Шаблоны провайдеров TURN (RFC 5766 / WebRTC)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AssistChip(
+                            onClick = {
+                                turnUris = "turn://user:pass@203.0.113.10:3478"
+                                turnProviderUrl = ""
+                                onMessage("Шаблон coturn / VPS подставлен — замените user:pass и IP")
+                            },
+                            label = { Text("Свой coturn / VPS") }
+                        )
+                        AssistChip(
+                            onClick = {
+                                turnUris = ""
+                                turnProviderUrl = "https://rtc.live.cloudflare.com/v1/turn/keys/<KEY_ID>/credentials/generate-ice-servers"
+                                onMessage("Укажите ключ Cloudflare Calls TURN и Bearer-токен")
+                            },
+                            label = { Text("Cloudflare TURN") }
+                        )
+                        AssistChip(
+                            onClick = {
+                                turnUris = ""
+                                turnProviderUrl = "https://example.org/api/turn-credentials"
+                                onMessage("Укажите свой HTTPS-адрес с ответом iceServers / urls")
+                            },
+                            label = { Text("HTTP WebRTC JSON") }
+                        )
+                        AssistChip(
+                            onClick = {
+                                turnUris = ""
+                                turnProviderUrl = ""
+                                authority = "org.example.quictt.turnprovider"
+                                onMessage("Укажите authority установленного плагина ContentProvider")
+                            },
+                            label = { Text("Плагин ContentProvider") }
+                        )
+                    }
 
                     OutlinedTextField(
                         value = turnUris,
@@ -132,16 +195,118 @@ fun SettingsTab(
                         )
                     }
 
+                    OutlinedButton(
+                        onClick = { onTestTurnProvider(turnUris, turnProviderUrl, turnProviderToken, authority) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Проверить TURN-провайдер")
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Транспорт TURN, RTP-маскировка и DNS", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+
+                    Text("Транспорт до TURN-реле", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilterChip(
+                            selected = turnTransport == "udp",
+                            onClick = { turnTransport = "udp" },
+                            label = { Text("UDP (быстрее)") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = turnTransport == "tcp",
+                            onClick = { turnTransport = "tcp" },
+                            label = { Text("TCP (если UDP режется)") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Text("Профиль RTP-заголовков", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilterChip(
+                            selected = rtpPayloadType == 111,
+                            onClick = { rtpPayloadType = 111 },
+                            label = { Text("Аудио (Opus 111)") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = rtpPayloadType == 96,
+                            onClick = { rtpPayloadType = 96 },
+                            label = { Text("Видео (H.264 96)") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Потоков в TURN-пуле", style = MaterialTheme.typography.labelMedium)
+                        Text("${turnStreams.roundToInt()} (реком. 4–8)", fontFamily = FontFamily.Monospace)
+                    }
+                    Slider(
+                        value = turnStreams,
+                        onValueChange = { turnStreams = it },
+                        valueRange = 1f..12f,
+                        steps = 10
+                    )
+
+                    Text("DNS-сервер в туннеле", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "auto" to "От сервера",
+                            "cloudflare" to "Cloudflare 1.1.1.1",
+                            "yandex" to "Яндекс DNS",
+                            "google" to "Google 8.8.8.8",
+                            "adguard" to "AdGuard DNS"
+                        ).forEach { (id, label) ->
+                            FilterChip(
+                                selected = dnsPreset == id,
+                                onClick = { dnsPreset = id },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+
+                    dnsTestStatus?.let { st ->
+                        Text(
+                            text = st,
+                            color = if (st.startsWith("OK")) AccentEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
-                            onClick = { onTestTurnProvider(turnUris, turnProviderUrl, turnProviderToken, authority) },
+                            onClick = { onTestDnsPreset(dnsPreset) },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Проверить TURN", maxLines = 1)
+                            Text("Проверить DNS", maxLines = 1)
                         }
                         Button(
                             onClick = {
-                                onSaveSettings(turnUris, turnProviderUrl, turnProviderToken, authority, wifiPause, ssids)
+                                onSaveSettings(
+                                    turnUris,
+                                    turnProviderUrl,
+                                    turnProviderToken,
+                                    authority,
+                                    turnTransport,
+                                    rtpPayloadType,
+                                    turnStreams.roundToInt(),
+                                    dnsPreset,
+                                    wifiPause,
+                                    ssids
+                                )
                             },
                             modifier = Modifier.weight(1f)
                         ) {
@@ -170,7 +335,18 @@ fun SettingsTab(
                         }
                         Switch(checked = wifiPause, onCheckedChange = {
                             wifiPause = it
-                            onSaveSettings(turnUris, turnProviderUrl, turnProviderToken, authority, it, ssids)
+                            onSaveSettings(
+                                turnUris,
+                                turnProviderUrl,
+                                turnProviderToken,
+                                authority,
+                                turnTransport,
+                                rtpPayloadType,
+                                turnStreams.roundToInt(),
+                                dnsPreset,
+                                it,
+                                ssids
+                            )
                         })
                     }
 
@@ -184,6 +360,12 @@ fun SettingsTab(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
+
+                    Text(
+                        "Сборка приложения: v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

@@ -6,6 +6,7 @@ import (
 	"net"
 	"strconv"
 	"syscall"
+	"time"
 )
 
 // SocketProtector marks an outbound socket file descriptor so Android VpnService
@@ -33,6 +34,29 @@ func ListenProtectedPacket(ctx context.Context, protector SocketProtector) (net.
 		}
 	}
 	return lc.ListenPacket(ctx, "udp", ":0")
+}
+
+// DialProtectedTCP opens a TCP connection and, if protector is non-nil,
+// protects the underlying OS socket before the TCP SYN packet is sent.
+func DialProtectedTCP(ctx context.Context, addr string, protector SocketProtector) (net.Conn, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	d := net.Dialer{Timeout: 8 * time.Second}
+	if protector != nil {
+		d.Control = func(_, _ string, rawConn syscall.RawConn) error {
+			var protectErr error
+			if err := rawConn.Control(func(fd uintptr) {
+				if !protector(int(fd)) {
+					protectErr = fmt.Errorf("transport: SocketProtector denied TCP fd %d", fd)
+				}
+			}); err != nil {
+				return err
+			}
+			return protectErr
+		}
+	}
+	return d.DialContext(ctx, "tcp", addr)
 }
 
 // ResolveProtectedUDPAddr resolves host:port using a protected DNS transport when

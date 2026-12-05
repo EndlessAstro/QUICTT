@@ -1,6 +1,6 @@
 <script>
   import { afterUpdate } from 'svelte';
-  import { apiGet, copyToClipboard } from '../lib/api.js';
+  import { apiGet, apiPost, copyToClipboard } from '../lib/api.js';
 
   export let logs = [];
   export let currentVersion = 'dev';
@@ -11,7 +11,9 @@
   let logBoxEl = null;
 
   let checking = false;
+  let applyingUpdate = false;
   let updateInfo = null;
+  let updateNotice = '';
   let checkError = '';
   let copiedLogs = false;
 
@@ -28,6 +30,7 @@
   async function checkUpdates() {
     checking = true;
     checkError = '';
+    updateNotice = '';
     try {
       updateInfo = await apiGet('/api/updates');
       if (updateInfo.error) {
@@ -37,6 +40,23 @@
       checkError = e.message;
     } finally {
       checking = false;
+    }
+  }
+
+  async function applyUpdate() {
+    if (!updateInfo || applyingUpdate) return;
+    applyingUpdate = true;
+    checkError = '';
+    updateNotice = '';
+    try {
+      const res = await apiPost('/api/updates/apply', {});
+      updateNotice = res.message || 'Обновление запущено. Страница перезагрузится через несколько секунд...';
+      setTimeout(() => {
+        window.location.reload();
+      }, 9000);
+    } catch (e) {
+      checkError = e.message;
+      applyingUpdate = false;
     }
   }
 
@@ -57,19 +77,28 @@
         Текущая версия сборки: <span class="mono">{currentVersion}</span>
       </div>
     </div>
-    <button type="button" class="btn btn-primary" disabled={checking} on:click={checkUpdates}>
+    <button type="button" class="btn btn-primary" disabled={checking || applyingUpdate} on:click={checkUpdates}>
       {checking ? 'Проверка...' : 'Проверить обновления'}
     </button>
   </div>
 
   {#if checkError}
     <div class="alert alert-error">{checkError}</div>
+  {:else if updateNotice}
+    <div class="alert alert-success">{updateNotice}</div>
   {:else if updateInfo}
     {#if updateInfo.update_available}
-      <div class="alert alert-info">
-        Доступен новый релиз <strong class="mono">{updateInfo.latest_version}</strong>
-        {#if updateInfo.release_url}
-          · <a href={updateInfo.release_url} target="_blank" rel="noreferrer" style="color:inherit;text-decoration:underline;">Открыть страницу релиза</a>
+      <div class="alert alert-info" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
+        <div>
+          Доступен новый релиз <strong class="mono">{updateInfo.latest_version}</strong>
+          {#if updateInfo.release_url}
+            · <a href={updateInfo.release_url} target="_blank" rel="noreferrer" style="color:inherit;text-decoration:underline;">Страница релиза</a>
+          {/if}
+        </div>
+        {#if updateInfo.can_self_update}
+          <button type="button" class="btn btn-sm btn-primary" disabled={applyingUpdate} on:click={applyUpdate}>
+            {applyingUpdate ? 'Установка...' : `Установить ${updateInfo.latest_version}`}
+          </button>
         {/if}
       </div>
     {:else if updateInfo.latest_version}

@@ -162,7 +162,7 @@ func (noopLogger) Errorf(string, ...any) {}
 type turnRelayCloser struct {
 	relay  net.PacketConn
 	client *turn.Client
-	sock   net.PacketConn
+	sock   io.Closer
 }
 
 func (c *turnRelayCloser) Close() error {
@@ -192,6 +192,12 @@ func DialTURNRelay(ctx context.Context, turnAddr string, creds TurnCredentials, 
 // DialTURNRelayProtected behaves like DialTURNRelay while optionally protecting the underlying
 // UDP socket and DNS lookup with SocketProtector (for Android VpnService).
 func DialTURNRelayProtected(ctx context.Context, turnAddr string, creds TurnCredentials, peerAddr *net.UDPAddr, gate *AllocateGate, protector SocketProtector) (net.PacketConn, io.Closer, error) {
+	return DialTURNRelayWithTransport(ctx, turnAddr, creds, peerAddr, gate, protector, "udp")
+}
+
+// DialTURNRelayWithTransport connects to a TURN server over either "udp" (default) or "tcp"
+// (using turn.NewSTUNConn over TCP), protecting outbound sockets via protector when supplied.
+func DialTURNRelayWithTransport(ctx context.Context, turnAddr string, creds TurnCredentials, peerAddr *net.UDPAddr, gate *AllocateGate, protector SocketProtector, transportProto string) (net.PacketConn, io.Closer, error) {
 	if err := gate.Wait(ctx); err != nil {
 		return nil, nil, err
 	}
@@ -201,10 +207,25 @@ func DialTURNRelayProtected(ctx context.Context, turnAddr string, creds TurnCred
 			resolvedTurn = udpAddr.String()
 		}
 	}
-	sock, err := ListenProtectedPacket(ctx, protector)
-	if err != nil {
-		return nil, nil, fmt.Errorf("turn listen udp: %w", err)
+
+	var pktSock net.PacketConn
+	var rawCloser io.Closer
+	if strings.EqualFold(strings.TrimSpace(transportProto), "tcp") {
+		tcpConn, err := DialProtectedTCP(ctx, resolvedTurn, protector)
+		if err != nil {
+			return nil, nil, fmt.Errorf("turn dial tcp: %w", err)
+		}
+		pktSock = turn.NewSTUNConn(tcpConn)
+		rawCloser = tcpConn
+	} else {
+		udpSock, err := ListenProtectedPacket(ctx, protector)
+		if err != nil {
+			return nil, nil, fmt.Errorf("turn listen udp: %w", err)
+		}
+		pktSock = udpSock
+		rawCloser = udpSock
 	}
+
 	var family turn.RequestedAddressFamily
 	if peerAddr != nil && peerAddr.IP.To4() == nil {
 		family = turn.RequestedAddressFamilyIPv6
@@ -214,7 +235,7 @@ func DialTURNRelayProtected(ctx context.Context, turnAddr string, creds TurnCred
 	tc, err := turn.NewClient(&turn.ClientConfig{
 		STUNServerAddr:         resolvedTurn,
 		TURNServerAddr:         resolvedTurn,
-		Conn:                   sock,
+		Conn:                   pktSock,
 		Net:                    new(stdnet.Net),
 		Username:               creds.Username,
 		Password:               creds.Password,
@@ -222,18 +243,18 @@ func DialTURNRelayProtected(ctx context.Context, turnAddr string, creds TurnCred
 		LoggerFactory:          noopLoggerFactory{},
 	})
 	if err != nil {
-		_ = sock.Close()
+		_ = rawCloser.Close()
 		return nil, nil, fmt.Errorf("turn client: %w", err)
 	}
 	if err := tc.Listen(); err != nil {
 		tc.Close()
-		_ = sock.Close()
+		_ = rawCloser.Close()
 		return nil, nil, fmt.Errorf("turn listen: %w", err)
 	}
 	relay, err := tc.AllocateWithContext(ctx)
 	if err != nil {
 		tc.Close()
-		_ = sock.Close()
+		_ = rawCloser.Close()
 		return nil, nil, fmt.Errorf("turn allocate: %w", err)
 	}
 	if peerAddr != nil {
@@ -244,9 +265,9 @@ func DialTURNRelayProtected(ctx context.Context, turnAddr string, creds TurnCred
 		if err := tc.CreatePermission(permAddr); err != nil {
 			_ = relay.Close()
 			tc.Close()
-			_ = sock.Close()
+			_ = rawCloser.Close()
 			return nil, nil, fmt.Errorf("turn permission: %w", err)
 		}
 	}
-	return relay, &turnRelayCloser{relay: relay, client: tc, sock: sock}, nil
+	return relay, &turnRelayCloser{relay: relay, client: tc, sock: rawCloser}, nil
 }

@@ -110,6 +110,7 @@ fun QuicttMainScreen(
     val logs by viewModel.logs.collectAsState()
     val apps by viewModel.installedApps.collectAsState()
     val turnTestStatus by viewModel.turnTestStatus.collectAsState()
+    val dnsTestStatus by viewModel.dnsTestStatus.collectAsState()
     val toast by viewModel.toastMessage.collectAsState()
 
     var currentTab by remember { mutableIntStateOf(0) }
@@ -206,8 +207,10 @@ fun QuicttMainScreen(
                     settings = settings,
                     logs = logs,
                     turnTestStatus = turnTestStatus,
+                    dnsTestStatus = dnsTestStatus,
                     onSaveSettings = viewModel::saveAdvancedSettings,
                     onTestTurnProvider = viewModel::testTurnProvider,
+                    onTestDnsPreset = viewModel::testDnsPreset,
                     onClearLogs = viewModel::clearLogs,
                     onMessage = viewModel::showToast
                 )

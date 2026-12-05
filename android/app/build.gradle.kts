@@ -11,12 +11,24 @@ android {
     namespace = "com.endlessastro.quictt"
     compileSdk = 35
 
+    val rawVersion = (System.getenv("QUICTT_VERSION")
+        ?: rootProject.file("../VERSION").takeIf { it.exists() }?.readText()?.trim()
+        ?: "0.2.1")
+        .removePrefix("v")
+    val baseSemVer = rawVersion.substringBefore("-")
+    val verParts = baseSemVer.split(".").map { it.toIntOrNull() ?: 0 }
+    val computedVersionCode = if (verParts.size >= 3) {
+        verParts[0] * 10000 + verParts[1] * 100 + verParts[2]
+    } else {
+        1
+    }
+
     defaultConfig {
         applicationId = "com.endlessastro.quictt"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("QUICTT_VERSION_CODE")?.toIntOrNull()) ?: 1
-        versionName = (System.getenv("QUICTT_VERSION")?.removePrefix("v")) ?: "0.1.0"
+        versionCode = (System.getenv("QUICTT_VERSION_CODE")?.toIntOrNull()) ?: computedVersionCode
+        versionName = rawVersion
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
