@@ -20,6 +20,7 @@ type peerMode uint8
 const (
 	peerDirect peerMode = 1
 	peerRTP    peerMode = 2
+	peerSRTP   peerMode = 3
 )
 
 type peerObfsState struct {
@@ -36,7 +37,10 @@ type DualConn struct {
 	pc             net.PacketConn
 	directAEAD     cipher.AEAD
 	rtpKey         []byte
+	srtp           *srtpCodec
 	seq            atomic.Uint32
+	srtpTS         atomic.Uint32
+	srtpLastWrite  atomic.Int64
 	droppedPackets atomic.Uint64
 	junkPackets    atomic.Uint64
 	probePackets   atomic.Uint64
@@ -62,10 +66,15 @@ func WrapDualPacketConn(pc net.PacketConn, obfsKey []byte) (*DualConn, error) {
 	if err != nil {
 		return nil, err
 	}
+	srtp, err := newSRTPCodec(obfsKey)
+	if err != nil {
+		return nil, err
+	}
 	return &DualConn{
 		pc:         pc,
 		directAEAD: aead,
 		rtpKey:     rk,
+		srtp:       srtp,
 		peers:      make(map[string]peerObfsState),
 	}, nil
 }
@@ -159,7 +168,24 @@ func (c *DualConn) ReadFrom(p []byte) (int, net.Addr, error) {
 			}
 		}
 
-		// 2. Try RTP-wrapped QUIC packet.
+		// 2. Try SRTP-wrapped QUIC packet. The HMAC tag is verified before any
+		// plaintext is considered, so random scanners are rejected cheaply.
+		if c.srtp != nil {
+			if h, plain, ok := c.srtp.open(wire[:n]); ok && len(plain) > 0 {
+				st, hasPeer := c.getPeer(addr)
+				knownSRTP := hasPeer && st.mode == peerSRTP && st.ssrc == h.ssrc
+				if looksLikeQUICv1(plain, knownSRTP) {
+					c.setPeer(addr, peerObfsState{mode: peerSRTP, ssrc: h.ssrc, pt: h.pt})
+					copied := copy(p, plain)
+					if copied < len(plain) {
+						return copied, addr, io.ErrShortBuffer
+					}
+					return copied, addr, nil
+				}
+			}
+		}
+
+		// 3. Try legacy RTP-wrapped QUIC packet.
 		if n > rtpHeaderSize && (wire[0]>>6) == 2 {
 			pt := wire[1] & 0x7F
 			seqVal := binary.BigEndian.Uint16(wire[2:4])
@@ -182,12 +208,30 @@ func (c *DualConn) ReadFrom(p []byte) (int, net.Addr, error) {
 			}
 		}
 
-		// 3. Invalid / scanner traffic -> silently discard.
+		// 4. Invalid / scanner traffic -> silently discard.
 		c.droppedPackets.Add(1)
 	}
 }
 
 func (c *DualConn) WriteTo(p []byte, addr net.Addr) (int, error) {
+	if st, ok := c.getPeer(addr); ok && st.mode == peerSRTP {
+		pt := st.pt
+		if pt == 0 {
+			pt = defaultRTPPayload
+		}
+		h := srtpHeader{
+			ssrc: st.ssrc,
+			csrc: uint32(secureRandInt(1 << 31)),
+			seq:  uint16(c.seq.Add(1)),
+			ts:   advanceTimestamp(&c.srtpTS, &c.srtpLastWrite, pt),
+			pt:   pt,
+		}
+		if _, err := c.pc.WriteTo(c.srtp.seal(h, p), addr); err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	}
+
 	if st, ok := c.getPeer(addr); ok && st.mode == peerRTP {
 		seqVal := uint16(c.seq.Add(1))
 		tsVal := uint32(seqVal) * rtpTimestampStride

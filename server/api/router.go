@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/EndlessAstro/QUICTT/core/protocol"
 	"github.com/EndlessAstro/QUICTT/server/config"
 	"github.com/EndlessAstro/QUICTT/server/daemon"
 	"github.com/EndlessAstro/QUICTT/server/ndms"
@@ -342,17 +343,18 @@ func (s *Server) handleCreateClient(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt int64  `json:"expires_at"`
 		Mode      string `json:"mode"`
 		Host      string `json:"host"`
+		VK        string `json:"vk"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	rec, err := s.store.AddClient(body.Name, body.ExpiresAt)
+	rec, err := s.store.AddClient(body.Name, body.ExpiresAt, body.VK)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	uri, err := s.store.ClientURI(rec.ID, body.Host, body.Mode)
+	uri, err := s.store.ClientURI(rec.ID, body.Host, body.Mode, body.VK)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -399,7 +401,14 @@ func (s *Server) handleClientURI(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	host := r.URL.Query().Get("host")
 	mode := r.URL.Query().Get("mode")
-	uri, err := s.store.ClientURI(id, host, mode)
+	vk := r.URL.Query().Get("vk")
+	if vk != "" {
+		if err := protocol.ValidateVKLink(vk); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	uri, err := s.store.ClientURI(id, host, mode, vk)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return

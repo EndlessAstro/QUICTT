@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -32,6 +33,10 @@ type Profile struct {
 	MTU         int      `json:"mtu"`
 	DNS         []string `json:"dns,omitempty"`
 	TurnStreams int      `json:"turn_streams,omitempty"`
+	// VK is an optional VK Calls join link or hash pre-provisioned by the
+	// server. Only anonymous hash mode is allowed here; access tokens must
+	// never be embedded in a shareable quictt:// URI or QR code.
+	VK string `json:"vk,omitempty"`
 }
 
 // ApplyDefaults fills omitted optional fields with protocol defaults.
@@ -83,6 +88,35 @@ func (p Profile) Validate() error {
 	}
 	if p.TurnStreams < 1 || p.TurnStreams > MaxTurnStreams {
 		return fmt.Errorf("protocol: turn_streams %d out of range [1..%d]", p.TurnStreams, MaxTurnStreams)
+	}
+	if err := ValidateVKLink(p.VK); err != nil {
+		return err
+	}
+	return nil
+}
+
+var vkHashPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{3,128}$`)
+
+// ValidateVKLink accepts an empty value, a VK call hash, or a VK Calls join
+// link. Anything carrying an access token is rejected so tokens can never leak
+// into profiles, QR codes or logs.
+func ValidateVKLink(raw string) error {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	lower := strings.ToLower(s)
+	if strings.Contains(lower, "access_token") || strings.Contains(lower, "token=") {
+		return errors.New("protocol: vk must be a call link/hash, not an access token")
+	}
+	if strings.Contains(lower, "http://") || strings.Contains(lower, "https://") {
+		if !strings.Contains(lower, "/call/join/") {
+			return errors.New("protocol: vk link must contain /call/join/<hash>")
+		}
+		return nil
+	}
+	if !vkHashPattern.MatchString(s) {
+		return errors.New("protocol: invalid vk call hash")
 	}
 	return nil
 }

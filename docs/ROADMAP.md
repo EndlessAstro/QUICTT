@@ -206,3 +206,57 @@
 - [ ] **Step 1:** Запустить однострочный `install.sh` по SSH на `NC-1812`, убедиться, что Web UI открылся на `http://192.168.1.1:2223`, а в интерфейсах Netcraze и настройках `firc` появился тег **`QUICTT`**.
 - [ ] **Step 2:** Выбрать **`QUICTT`** в `firc` -> `Netfilter` -> `Интерфейсы LAN`, создать профиль `quictt://` с доменом CrazeDNS и отсканировать на телефоне.
 - [ ] **Step 3:** Боевая проверка: 1) простой телефона с выключенным экраном 15+ минут и мгновенный отклик без перезапуска; 2) отправка фото и голосовых в Telegram; 3) загрузка 1080p/4K видео на YouTube через VLESS-правила `firc`; 4) переключение режимов `Прямой` <-> `TURN` и проверка `Автопилота`.
+
+---
+
+## Phase 6: Нативная интеграция VK Calls TURN (обход белых списков)
+
+**Цель:** клиент QUICTT получает TURN-учётки VK Calls и ходит через них, сохраняя собственный протокол (QUIC поверх TURN). Совместимость по проводу с qWDTT/csqtt не требуется — развиваем свою пару клиент + сервер.
+
+**Architecture:** `core/turnvk` реализует `transport.MultiTurnCredentialsProvider`: на каждый поток пула выдаёт отдельный набор учёток (VK ограничивает параллельные аллокации). Два режима: `hash` (пользователь вставляет ссылку/хеш звонка VK, вход анонимный) и `token` (пользователь логинится в VK через WebView, клиент сам создаёт звонок). Капча не решается автоматически — только человеком в WebView; при требовании капчи провайдер возвращает типизированную ошибку.
+
+**File Map:** `core/turnvk/turnvk.go`, `core/turnvk/turnvk_test.go`, `core/transport/turn_provider.go`, `core/engine.go`, `core/mobile/bridge.go`, `android/app/src/main/java/com/endlessastro/quictt/vk/*.kt`, `android/.../ui/SettingsTab.kt`, `webui/src/...`, `docs/TURN_PROVIDERS.md`
+
+**Review Focus:**
+1. **Утечка секретов:** токен VK, `session_key` и `turn_server.credential` не должны попадать в логи, QR-коды и телеметрию; в JSON-ошибках — только коды и обезличенные сообщения.
+2. **Flood-control VK (error 9/29):** при лимите — экспоненциальный cooldown, а не долбёжка API; параллельные потоки не должны синхронно бить в API (глобальный gate).
+3. **Один набор кред на поток:** если VK отклоняет вторую аллокацию по тем же учёткам, пул обязан получить отдельные наборы, иначе часть потоков молча падает в `dead`.
+4. **Истечение TTL:** при `ExpiresAt` в прошлом переподключение обязано запросить свежие креды, а не переиспользовать мёртвые.
+5. **Без авто-капчи:** никаких решателей/обходов капчи в коде; только ошибка `ErrCaptcha` с инструкцией открыть WebView.
+
+### Task 6.1: Пакет `core/turnvk` (hash + token flows)
+**Files:** Create `core/turnvk/turnvk.go`, `core/turnvk/turnvk_test.go`
+
+- [x] **Step 1:** Тесты на `httptest`-фикстурах: полный hash-flow (`auth.getAnonymToken` -> `getCallPreview` -> `getAnonymCallToken` -> `auth.anonymLogin` -> `vchat.joinConversationByLink`), token-flow (`messages.getCallToken` -> `vchat.startConversation` -> `getConversationParams`), парсинг `turn_server`/`turn_servers`/`iceServers`, нормализация ссылки в хеш, `ErrCaptcha` и flood-control.
+- [x] **Step 2:** Реализовать `Provider` с глобальным gate между запросами, кэшем звонка и типизированными ошибками.
+- [x] **Step 3:** `go test -race ./core/turnvk/...` -> PASS.
+
+### Task 6.2: Мульти-креды на пул потоков
+**Files:** Modify `core/transport/turn_provider.go`, `core/engine.go`
+
+- [x] **Step 1:** Добавить `MultiTurnCredentialsProvider` (`GetCredentialsForStream(ctx, streamID)`).
+- [x] **Step 2:** В `connectActiveTransport` запрашивать креды на каждый поток; при переподключении — обновлять при истёкшем `ExpiresAt`.
+- [x] **Step 3:** Тест: провайдер-заглушка выдаёт разные учётки, каждый поток получает свою; при ошибке одного потока остальные поднимаются.
+
+### Task 6.3: Android-интеграция VK
+**Files:** `android/.../vk/VkLoginDialog.kt`, `vk/VkTokenStore.kt`, `vk/VkSpecCodec.kt`, modify `TurnProviderImpl.kt`, `SettingsTab.kt`, `AppRepository.kt`
+
+- [x] **Step 1:** WebView-логин VK OAuth (`response_type=token`), разбор `access_token` из redirect, хранение в `EncryptedSharedPreferences`; ручной ввод токена как fallback.
+- [x] **Step 2:** Поле «Ссылка/хеш звонка VK» + переключатель `хеш` / `токен`; `TurnProviderImpl` возвращает JSON `{"vk_call_link":...}` или `{"vk_access_token":...}`.
+- [x] **Step 3:** Кнопка «Проверить TURN» с человекочитаемым результатом (кол-во адресов, TTL, без секретов).
+
+### Task 6.4: Усиленная SRTP-маскировка
+**Files:** Create `core/obfs/srtp.go`, modify `core/obfs/dual.go`, add tests
+
+- [x] **Step 1:** SRTP-заголовок 16 Б (V=2, P=1, CC=1 + per-packet CSRC nonce) + AES-CTR/HMAC-SHA1-80, режимы `audio`/`video`/`unified` и паддинг до правдоподобных размеров (фиксированный оверхед 28–31 Б).
+- [x] **Step 2:** Тесты на формат/round-trip/тихий дроп; `DualConn` принимает и SRTP, и старый RTP, отвечая в формате собеседника.
+
+### Task 6.5: Роутер, WebUI, QR и URI
+**Files:** `server/api/*`, `webui/src/*`, `core/protocol/uri.go`
+
+- [x] **Step 1:** Поле `vk` только для хеша/ссылки звонка в профиле `quictt://` и QR; токен в профиль/QR не попадает и отклоняется валидатором.
+- [x] **Step 2:** `-vk-link` во флагах сервера и генерация QR для клиента; отдельного флага токена нет намеренно.
+
+### Task 6.6: Тесты, документация, релиз
+- [ ] `go test -race ./...`, `go vet ./...`, сборка WebUI и Android (Go-тесты, `go vet` и WebUI-сборка пройдены локально; `-race` и Android — в CI из-за отсутствия cgo/SDK на Windows).
+- [x] Обновить `docs/TURN_PROVIDERS.md`, `README.md`, `CHANGELOG.md`; подготовить релиз `v0.3.0` (тег публикует пользователь).

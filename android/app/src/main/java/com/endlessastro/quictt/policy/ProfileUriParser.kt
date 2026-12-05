@@ -18,13 +18,16 @@ data class QuicttProfile(
     val mode: String = "direct",
     val mtu: Int = 1280,
     val dns: List<String> = listOf("10.77.0.1"),
-    @SerialName("turn_streams") val turnStreams: Int = 6
+    @SerialName("turn_streams") val turnStreams: Int = 6,
+    /** Optional VK Calls join link/hash pre-provisioned by the server (hash mode only). */
+    val vk: String = ""
 )
 
 /**
  * Pure Kotlin parser/encoder for quictt:// base64url profile links.
  */
 object ProfileUriParser {
+    private val vkHashPattern = Regex("^[A-Za-z0-9_-]{3,128}$")
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -62,6 +65,21 @@ object ProfileUriParser {
         require(profile.mode in setOf("direct", "turn", "auto")) { "Invalid mode ${profile.mode}" }
         require(profile.mtu in 1180..1400) { "MTU out of range: ${profile.mtu}" }
         require(profile.turnStreams in 1..16) { "turn_streams out of range: ${profile.turnStreams}" }
+        validateVk(profile.vk)
+    }
+
+    private fun validateVk(raw: String) {
+        val value = raw.trim()
+        if (value.isEmpty()) return
+        val lower = value.lowercase()
+        require(!lower.contains("access_token") && !lower.contains("token=")) {
+            "vk must be a call link/hash, not an access token"
+        }
+        if (lower.contains("http://") || lower.contains("https://")) {
+            require(lower.contains("/call/join/")) { "vk link must contain /call/join/<hash>" }
+        } else {
+            require(vkHashPattern.matches(value)) { "Invalid vk call hash" }
+        }
     }
 
     private fun isHex64(value: String): Boolean {

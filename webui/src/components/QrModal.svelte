@@ -8,6 +8,7 @@
   export let onClose = () => {};
 
   let hostOverride = '';
+  let vkOverride = '';
   let uri = '';
   let qrSvg = '';
   let loading = false;
@@ -17,6 +18,7 @@
   onMount(() => {
     hostOverride = defaultHost || '';
     if (client) {
+      vkOverride = client.vk || '';
       uri = client.uri || '';
       refreshURI();
     }
@@ -29,6 +31,7 @@
     try {
       const q = new URLSearchParams();
       if (hostOverride.trim()) q.set('host', hostOverride.trim());
+      if (vkOverride.trim()) q.set('vk', vkOverride.trim());
       const qs = q.toString();
       const res = await apiGet(`/api/clients/${encodeURIComponent(client.id)}/uri${qs ? `?${qs}` : ''}`);
       uri = res.uri;
@@ -80,6 +83,21 @@
           type="text"
           bind:value={hostOverride}
           placeholder="203.0.113.10"
+          on:change={refreshURI}
+        />
+        <button type="button" class="btn btn-sm" on:click={refreshURI}>Обновить</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="qr-vk">VK Calls: ссылка или хеш звонка (необязательно, режим hash — без токена)</label>
+      <div style="display:flex;gap:0.5rem;align-items:center;">
+        <input
+          id="qr-vk"
+          class="input mono"
+          type="text"
+          bind:value={vkOverride}
+          placeholder="https://vk.com/call/join/…"
           on:change={refreshURI}
         />
         <button type="button" class="btn btn-sm" on:click={refreshURI}>Обновить</button>

@@ -33,14 +33,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.endlessastro.quictt.BuildConfig
 import com.endlessastro.quictt.data.AppSettings
 import com.endlessastro.quictt.policy.TurnSourceKind
 import com.endlessastro.quictt.policy.TurnSourceParser
+import com.endlessastro.quictt.vk.VkLoginDialog
+import com.endlessastro.quictt.vk.VkSpecCodec
+import com.endlessastro.quictt.vk.VkTokenStore
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -70,6 +75,8 @@ fun SettingsTab(
     onMessage: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val vkStore = remember { VkTokenStore(context) }
     var turnSource by remember { mutableStateOf(settings.effectiveTurnSource()) }
     var turnProviderToken by remember { mutableStateOf(settings.turnProviderToken) }
     var turnTransport by remember { mutableStateOf(settings.turnTransport) }
@@ -79,6 +86,12 @@ fun SettingsTab(
     var dnsPreset by remember { mutableStateOf(settings.dnsPreset) }
     var wifiPause by remember { mutableStateOf(settings.wifiAutoPauseEnabled) }
     var ssids by remember { mutableStateOf(settings.trustedSsids) }
+
+    var vkMode by remember { mutableStateOf("off") }
+    var vkLink by remember { mutableStateOf("") }
+    var vkTokenInput by remember { mutableStateOf("") }
+    var vkTokenPresent by remember { mutableStateOf(false) }
+    var showVkLogin by remember { mutableStateOf(false) }
 
     LaunchedEffect(settings) {
         turnSource = settings.effectiveTurnSource()
@@ -90,9 +103,40 @@ fun SettingsTab(
         dnsPreset = settings.dnsPreset
         wifiPause = settings.wifiAutoPauseEnabled
         ssids = settings.trustedSsids
+
+        val vk = VkSpecCodec.parse(settings.effectiveTurnSource())
+        vkMode = when {
+            vk == null -> "off"
+            vk.callLink.isNotEmpty() -> "hash"
+            else -> "token"
+        }
+        vkLink = vk?.callLink.orEmpty()
+        vkTokenPresent = vkStore.hasToken() || (vk?.accessToken?.isNotEmpty() == true && !vk.usesStoredToken)
+    }
+
+    fun selectVkMode(mode: String) {
+        val currentIsVk = VkSpecCodec.parse(turnSource) != null
+        vkMode = mode
+        when (mode) {
+            "off" -> if (currentIsVk) turnSource = ""
+            "hash" -> turnSource = vkLink.trim().takeIf { it.isNotEmpty() }
+                ?.let { VkSpecCodec.linkJson(it) }
+                ?: if (currentIsVk) "" else turnSource
+            "token" -> {
+                vkTokenPresent = vkStore.hasToken()
+                turnSource = if (vkTokenPresent) {
+                    VkSpecCodec.tokenJson(VkSpecCodec.STORED_TOKEN)
+                } else if (currentIsVk) {
+                    ""
+                } else {
+                    turnSource
+                }
+            }
+        }
     }
 
     val parsedSource = remember(turnSource) { TurnSourceParser.parse(turnSource) }
+    val vkSpec = remember(turnSource) { VkSpecCodec.parse(turnSource) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -153,12 +197,17 @@ fun SettingsTab(
                     )
 
                     Text(
-                        text = parsedSource.summary,
-                        color = when (parsedSource.kind) {
-                            TurnSourceKind.DIRECT_URIS,
-                            TurnSourceKind.INLINE_JSON,
-                            TurnSourceKind.HTTP_ENDPOINT,
-                            TurnSourceKind.CONTENT_PROVIDER -> AccentEmerald
+                        text = if (vkSpec != null) {
+                            if (vkSpec.callLink.isNotEmpty()) "VK Calls · звонок по ссылке/хешу" else "VK Calls · токен пользователя"
+                        } else {
+                            parsedSource.summary
+                        },
+                        color = when {
+                            vkSpec != null -> AccentEmerald
+                            parsedSource.kind == TurnSourceKind.DIRECT_URIS ||
+                                parsedSource.kind == TurnSourceKind.INLINE_JSON ||
+                                parsedSource.kind == TurnSourceKind.HTTP_ENDPOINT ||
+                                parsedSource.kind == TurnSourceKind.CONTENT_PROVIDER -> AccentEmerald
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         style = MaterialTheme.typography.bodySmall
@@ -214,6 +263,136 @@ fun SettingsTab(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Проверить TURN-источник")
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "VK Calls · обход белых списков",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Трафик уходит на TURN-серверы VK, поэтому фильтр видит только разрешённые адреса VK. Учётки выдаёт сам VK.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = vkMode == "off",
+                            onClick = { selectVkMode("off") },
+                            label = { Text("Выкл") }
+                        )
+                        FilterChip(
+                            selected = vkMode == "hash",
+                            onClick = { selectVkMode("hash") },
+                            label = { Text("Ссылка / хеш звонка") }
+                        )
+                        FilterChip(
+                            selected = vkMode == "token",
+                            onClick = { selectVkMode("token") },
+                            label = { Text("Токен VK") }
+                        )
+                    }
+
+                    when (vkMode) {
+                        "hash" -> {
+                            OutlinedTextField(
+                                value = vkLink,
+                                onValueChange = { value ->
+                                    vkLink = value
+                                    val trimmed = value.trim()
+                                    turnSource = if (trimmed.isEmpty()) "" else VkSpecCodec.linkJson(trimmed)
+                                },
+                                label = { Text("Ссылка или хеш звонка VK") },
+                                placeholder = { Text("https://vk.com/call/join/…") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                "Вход анонимный: логин VK не нужен. Хеш берётся из ссылки на звонок.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "Если VK потребует капчу, она не решается автоматически — переключитесь на режим «Токен VK».",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+
+                        "token" -> {
+                            if (vkTokenPresent) {
+                                Text(
+                                    "Токен VK сохранён в защищённом хранилище",
+                                    color = AccentEmerald,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        vkStore.clear()
+                                        vkTokenPresent = false
+                                        if (VkSpecCodec.parse(turnSource) != null) turnSource = ""
+                                        onMessage("Токен VK удалён")
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Выйти из VK")
+                                }
+                            } else {
+                                Button(
+                                    onClick = { showVkLogin = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Войти в VK")
+                                }
+                                OutlinedTextField(
+                                    value = vkTokenInput,
+                                    onValueChange = { vkTokenInput = it },
+                                    label = { Text("Или вставьте access_token вручную") },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        val token = vkTokenInput.trim()
+                                        if (token.length < 16) {
+                                            onMessage("Токен слишком короткий")
+                                        } else {
+                                            vkStore.save(token)
+                                            vkTokenInput = ""
+                                            vkTokenPresent = true
+                                            vkMode = "token"
+                                            turnSource = VkSpecCodec.tokenJson(VkSpecCodec.STORED_TOKEN)
+                                            onMessage("Токен VK сохранён")
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Сохранить токен")
+                                }
+                            }
+                            Text(
+                                "Клиент сам создаст приватный звонок VK и получит отдельные TURN-учётки на каждый поток пула.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        else -> Text(
+                            "VK-режим выключен — используется TURN-источник выше.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -439,5 +618,20 @@ fun SettingsTab(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
             )
         }
+    }
+
+    if (showVkLogin) {
+        VkLoginDialog(
+            onDismiss = { showVkLogin = false },
+            onToken = { token ->
+                vkStore.save(token)
+                vkTokenPresent = true
+                vkMode = "token"
+                vkLink = ""
+                turnSource = VkSpecCodec.tokenJson(VkSpecCodec.STORED_TOKEN)
+                showVkLogin = false
+                onMessage("Вход в VK выполнен, токен сохранён")
+            }
+        )
     }
 }

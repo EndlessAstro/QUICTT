@@ -15,9 +15,10 @@ import (
 	"github.com/EndlessAstro/QUICTT/core"
 	"github.com/EndlessAstro/QUICTT/core/protocol"
 	"github.com/EndlessAstro/QUICTT/core/transport"
+	"github.com/EndlessAstro/QUICTT/core/turnvk"
 )
 
-const version = "0.2.3"
+const version = "0.3.0"
 
 // SocketProtector marks outbound socket file descriptors so Android VpnService
 // excludes them from the active VPN tunnel route.
@@ -78,15 +79,70 @@ type jsonTurnCreds struct {
 
 type turnProviderAdapter struct {
 	provider TurnProvider
+
+	mu    sync.Mutex
+	vk    *turnvk.Provider
+	vkKey string
 }
 
-func (a turnProviderAdapter) GetCredentials(_ context.Context) (transport.TurnCredentials, error) {
+type vkSpec struct {
+	CallLink    string `json:"vk_call_link"`
+	AccessToken string `json:"vk_access_token"`
+}
+
+func (s vkSpec) cacheKey() string {
+	return s.CallLink + "\x00" + s.AccessToken
+}
+
+// vkProviderFor returns a cached VK provider when raw is a VK spec JSON object
+// ({"vk_call_link":...} or {"vk_access_token":...}).
+func (a *turnProviderAdapter) vkProviderFor(raw string) (*turnvk.Provider, bool, error) {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "{") {
+		return nil, false, nil
+	}
+	var spec vkSpec
+	if err := json.Unmarshal([]byte(trimmed), &spec); err != nil {
+		return nil, false, nil
+	}
+	spec.CallLink = strings.TrimSpace(spec.CallLink)
+	spec.AccessToken = strings.TrimSpace(spec.AccessToken)
+	if spec.CallLink == "" && spec.AccessToken == "" {
+		return nil, false, nil
+	}
+	key := spec.cacheKey()
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.vk != nil && a.vkKey == key {
+		return a.vk, true, nil
+	}
+	provider, err := turnvk.New(turnvk.Config{CallLink: spec.CallLink, AccessToken: spec.AccessToken})
+	if err != nil {
+		return nil, true, err
+	}
+	a.vk = provider
+	a.vkKey = key
+	return provider, true, nil
+}
+
+func (a *turnProviderAdapter) GetCredentials(ctx context.Context) (transport.TurnCredentials, error) {
+	return a.GetCredentialsForStream(ctx, 1)
+}
+
+func (a *turnProviderAdapter) GetCredentialsForStream(ctx context.Context, streamID int) (transport.TurnCredentials, error) {
 	if a.provider == nil {
 		return transport.TurnCredentials{}, errors.New("mobile: TURN provider is not configured")
 	}
 	raw, err := a.provider.FetchCredentials()
 	if err != nil {
 		return transport.TurnCredentials{}, err
+	}
+	if vk, ok, err := a.vkProviderFor(raw); ok {
+		if err != nil {
+			return transport.TurnCredentials{}, err
+		}
+		return vk.GetCredentialsForStream(ctx, streamID)
 	}
 	return parseTurnCredentialsString(raw)
 }
@@ -164,6 +220,7 @@ type Controller struct {
 	mu                  sync.Mutex
 	turnTransport       string
 	rtpPayloadType      uint8
+	srtpMode            string
 	turnStreamsOverride int
 	bootstrapDNS        string
 	engine              *core.ClientEngine
@@ -219,6 +276,14 @@ func (c *Controller) ConfigureRuntime(turnTransport string, rtpPayloadType int32
 	}
 }
 
+// SetSRTPMode selects the TURN media masking profile: "unified" (default),
+// "audio" or "video". Ignored for direct mode.
+func (c *Controller) SetSRTPMode(mode string) {
+	c.mu.Lock()
+	c.srtpMode = strings.ToLower(strings.TrimSpace(mode))
+	c.mu.Unlock()
+}
+
 // NewController constructs a mobile Controller bound to Android callbacks.
 func NewController(listener EventListener, protector SocketProtector, turnProvider TurnProvider) *Controller {
 	return &Controller{
@@ -254,12 +319,13 @@ func (c *Controller) connectWithDialer(uri string, modeOverride string, deviceID
 
 	var turnAdapter transport.TurnCredentialsProvider
 	if c.turnProvider != nil {
-		turnAdapter = turnProviderAdapter{provider: c.turnProvider}
+		turnAdapter = &turnProviderAdapter{provider: c.turnProvider}
 	}
 
 	c.mu.Lock()
 	turnProto := c.turnTransport
 	rtpPT := c.rtpPayloadType
+	srtpMode := c.srtpMode
 	streamsOverride := c.turnStreamsOverride
 	bootstrapDNS := c.bootstrapDNS
 	c.mu.Unlock()
@@ -276,6 +342,7 @@ func (c *Controller) connectWithDialer(uri string, modeOverride string, deviceID
 		TurnProvider:   turnAdapter,
 		TurnTransport:  turnProto,
 		RTPPayloadType: rtpPT,
+		SRTPMode:       srtpMode,
 		ProtectSocket:  protectorFn,
 		BootstrapDNS:   bootstrapDNS,
 		Autopilot:      transport.DefaultAutopilotConfig(),

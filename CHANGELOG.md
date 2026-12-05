@@ -2,6 +2,28 @@
 
 Все значимые изменения в проекте QUICTT фиксируются в этом файле в формате [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
+## [0.3.0] - 2026-12-06
+
+### Added
+- **Нативный провайдер VK Calls TURN (`core/turnvk`):** отдельный отключаемый модуль за интерфейсом `transport.MultiTurnCredentialsProvider`. Два режима:
+  - `hash` — пользователь вставляет ссылку/хеш звонка VK, вход анонимный (`auth.getAnonymToken` → `getCallPreview` → `getAnonymCallToken` → `auth.anonymLogin` → `vchat.joinConversationByLink`);
+  - `token` — пользователь входит в VK через WebView, клиент сам создаёт приватный звонок (`messages.getCallToken` → `vchat.startConversation` → `vchat.getConversationParams`).
+  - Каждый поток пула получает **отдельный набор TURN-учёток** (VK ограничивает параллельные аллокации); глобальный gate `250 мс` сглаживает flood-control; ошибки капчи и лимитов типизированы (`APIError.IsCaptcha` / `IsFlood`). Автоматическое решение капчи отсутствует.
+- **Android: вход в VK и защищённое хранение токена (`vk/VkLoginDialog.kt`, `vk/VkTokenStore.kt`, `vk/VkSpecCodec.kt`):** OAuth `response_type=token` в WebView, разбор `access_token` из redirect, `EncryptedSharedPreferences` (Android Keystore), ручной ввод токена как fallback; в настройках появился выбор «Выкл / Ссылка-хеш / Токен VK».
+- **Обновление кред при переподключении:** слот пула запрашивает свежий набор, если старый истёк или поток упал, вместо переиспользования мёртвых учёток.
+- **Усиленная SRTP-маскировка (`core/obfs/srtp.go`):** RTP-заголовок 16 Б (V=2, P=1, CC=1 + per-packet CSRC nonce), AES-CTR (SRTP AES-CM-подобный IV), HMAC-SHA1-80, случайный padding; режимы `audio` / `video` / `unified`. Серверный `DualConn` принимает и новый SRTP, и старый RTP-формат, отвечая в том же формате.
+- **VK-хеш в `quictt://` и QR (`protocol.Profile.VK`):** поле `vk` проходит только для хеша/ссылки звонка; токены отклоняются на уровне валидации и никогда не попадают в профиль, QR или лог. Web UI получил поле VK при создании клиента и в QR-модалке; CLI — флаг `-vk-link`.
+
+### Changed
+- `AGENTS.md`, правило №2: разрешён отдельный отключаемый модуль VK-провайдера с публичным `client_id`, собственным токеном/ссылкой пользователя и без автоматического решения капчи.
+- Профили `quictt://` без поля `vk` читаются как раньше (обратная совместимость); Android `ProfileUriParser` игнорирует неизвестные поля.
+- Версия `0.3.0`.
+
+### Security
+- Токен VK, `session_key`, `turn_server.credential` не логируются; ошибки API содержат только код и обезличенное сообщение.
+- Ошибки транспорта не включают URL запроса, поэтому хеш звонка VK не может попасть в лог через `net/url.Error`.
+- Профиль с `vk` принимает только `http(s)://…/call/join/…` или хеш `[A-Za-z0-9_-]{3,128}`; строки с `access_token`/`token=` отклоняются.
+
 ## [0.2.3] - 2026-12-05
 
 ### Added

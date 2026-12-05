@@ -99,6 +99,53 @@ func TestURIValidationRejectsBadInputs(t *testing.T) {
 	}
 }
 
+func TestURIEmbedsVKHashButRejectsTokens(t *testing.T) {
+	base := Profile{
+		V:           1,
+		Name:        "VK",
+		Host:        "myrouter.netcraze.pro",
+		Port:        56000,
+		Token:       "tok",
+		ObfsKey:     sampleHex64("ab"),
+		CertPin:     sampleHex64("cd"),
+		Mode:        "turn",
+		MTU:         1280,
+		TurnStreams: 6,
+	}
+
+	for _, vk := range []string{
+		"abcDEF123",
+		"https://vk.com/call/join/abcDEF123",
+		"https://m.vk.ru/call/join/abcDEF123?from=qr",
+	} {
+		p := base
+		p.VK = vk
+		uri, err := EncodeURI(p)
+		if err != nil {
+			t.Fatalf("EncodeURI(%q): %v", vk, err)
+		}
+		got, err := DecodeURI(uri)
+		if err != nil {
+			t.Fatalf("DecodeURI(%q): %v", vk, err)
+		}
+		if got.VK != vk {
+			t.Fatalf("VK = %q, want %q", got.VK, vk)
+		}
+	}
+
+	for _, vk := range []string{
+		"https://oauth.vk.com/blank.html#access_token=vk1.a.secret",
+		"https://example.com/token=abc",
+		"not a hash",
+	} {
+		p := base
+		p.VK = vk
+		if err := p.Validate(); err == nil {
+			t.Fatalf("expected %q to be rejected", vk)
+		}
+	}
+}
+
 func TestControlFrameRoundTripAndMaxSize(t *testing.T) {
 	var buf bytes.Buffer
 	want := AuthRequest{

@@ -74,10 +74,11 @@ QUICTT/
 ```
 
 ### 5.1. `core/` — Ядро протокола
-- **`core/obfs`:** внешняя обёртка `net.PacketConn`. В режиме `direct` применяет AEAD `ChaCha20-Poly1305` (ключ `K_obfs` из `HKDF-SHA256`) с генерацией стартовых junk-пакетов и тихим отбросом невалидных датаграмм; в режиме `turn` инкапсулирует QUIC-пакеты в 12-байтный заголовок RTP v2 с XOR-маскированием; на сервере `DualConn` мультиплексирует оба формата на одном UDP-сокете.
+- **`core/obfs`:** внешняя обёртка `net.PacketConn`. В режиме `direct` применяет AEAD `ChaCha20-Poly1305` (ключ `K_obfs` из `HKDF-SHA256`) с генерацией стартовых junk-пакетов и тихим отбросом невалидных датаграмм; в режиме `turn` инкапсулирует QUIC-пакеты в SRTP-подобный пакет (16-байтный RTP-заголовок с per-packet CSRC-nonce, AES-CTR, HMAC-SHA1-80, RFC 3550 padding; режимы `audio`/`video`/`unified`) и сохраняет приём legacy RTP v2; на сервере `DualConn` мультиплексирует direct, SRTP и legacy RTP на одном UDP-сокете.
 - **`core/protocol`:** описание форматов `Stream 0` (4-байтный big-endian префикс длины + JSON до 64 KiB), однобайтовых префиксов дейтаграмм `0x01`–`0x04` и кодировщик профилей `quictt://`.
 - **`core/liveness`:** детерминированный конечный автомат с инжектируемым временем, контролирующий интервалы зондирования (`8–14 с` / `20–30 с`), таймауты (`15 с` / `45 с`) и окно пробуждения ОС `livenessWakeWindow = 5 с` при `freezeGap > 5 с`.
-- **`core/transport`:** `quic-go` транспорт (`EnableDatagrams: true`, `cert_pin` проверка SHA-256), `pion/turn` менеджер аллокаций с ограничителем `allocateGate >= 200 мс`, `StreamPool` (оценка EWMA RTT + привязка 5-tuple потоков), изолированный интерфейс `TurnCredentialsProvider` и контроллер режимов `ModeManager`.
+- **`core/transport`:** `quic-go` транспорт (`EnableDatagrams: true`, `cert_pin` проверка SHA-256), `pion/turn` менеджер аллокаций с ограничителем `allocateGate >= 200 мс`, `StreamPool` (оценка EWMA RTT + привязка 5-tuple потоков), изолированные интерфейсы `TurnCredentialsProvider` / `MultiTurnCredentialsProvider` и контроллер режимов `ModeManager`.
+- **`core/turnvk`:** отдельный отключаемый провайдер TURN-учёток VK Calls (`hash` и `token` режимы). Реализует `MultiTurnCredentialsProvider`, выдаёт отдельный набор учёток на каждый поток пула, сериализует запросы глобальным gate и типизирует капчу/flood-control. Не содержит автоматического решения капчи; токен пользователя не логируется.
 
 ### 5.2. `server/` — Сервер роутера и VPS
 - **`server/config`:** атомарное хранение конфигурации (`config.json`), генерация и сохранение самоподписанной ECDSA-пары + `cert_pin`, аллокация клиентских IP из подсети, генерация `quictt://`.
@@ -103,12 +104,12 @@ QUICTT/
 
 ### Режим `turn` (пул TURN-релеев)
 ```text
-[Клиент: TUN] -> [5-tuple Flow Pinning -> 4..8 каналов] -> [RTP v2 + pion/turn]
+[Клиент: TUN] -> [5-tuple Flow Pinning -> 4..8 каналов] -> [SRTP + pion/turn]
                                                                |
                                                    [TURN Relay (RFC 5766)]
                                                                |
                                                                v
-[Сервер DualConn] -> [RTP деинкапсуляция + QUIC] -> [TUN / OpkgTunX (тег: QUICTT)]
+[Сервер DualConn] -> [SRTP/legacy-RTP деинкапсуляция + QUIC] -> [TUN / OpkgTunX (тег: QUICTT)]
 ```
 
 ### Переключение режимов (`ModeManager`)

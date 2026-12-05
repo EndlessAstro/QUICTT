@@ -30,6 +30,15 @@ type TurnCredentialsProvider interface {
 	GetCredentials(ctx context.Context) (TurnCredentials, error)
 }
 
+// MultiTurnCredentialsProvider issues an independent credential set per stream.
+// Relay services such as VK Calls limit parallel allocations on a single credential,
+// so each stream in the pool must receive its own set. Providers that return static
+// credentials only need to implement TurnCredentialsProvider.
+type MultiTurnCredentialsProvider interface {
+	TurnCredentialsProvider
+	GetCredentialsForStream(ctx context.Context, streamID int) (TurnCredentials, error)
+}
+
 // StandardTurnProvider parses standard RFC 5766 turn://user:pass@host:port URIs.
 type StandardTurnProvider struct {
 	creds TurnCredentials

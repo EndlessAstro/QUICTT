@@ -96,3 +96,46 @@ func TestStoreClientCRUDIPAllocationAndAuthStates(t *testing.T) {
 		t.Fatalf("expected 1 client left, got %d", len(st.ListClients()))
 	}
 }
+
+func TestClientURIEmbedsVKHashOnly(t *testing.T) {
+	st, err := LoadOrInit(t.TempDir())
+	if err != nil {
+		t.Fatalf("LoadOrInit: %v", err)
+	}
+	const link = "https://vk.com/call/join/abcDEF123"
+	rec, err := st.AddClient("phone", 0, link)
+	if err != nil {
+		t.Fatalf("AddClient: %v", err)
+	}
+	if rec.VK != link {
+		t.Fatalf("stored VK = %q, want %q", rec.VK, link)
+	}
+
+	uri, err := st.ClientURI(rec.ID, "", "turn")
+	if err != nil {
+		t.Fatalf("ClientURI: %v", err)
+	}
+	prof, err := protocol.DecodeURI(uri)
+	if err != nil {
+		t.Fatalf("DecodeURI: %v", err)
+	}
+	if prof.VK != link {
+		t.Fatalf("profile VK = %q, want %q", prof.VK, link)
+	}
+
+	overrideURI, err := st.ClientURI(rec.ID, "", "turn", "overrideHash7")
+	if err != nil {
+		t.Fatalf("ClientURI override: %v", err)
+	}
+	override, err := protocol.DecodeURI(overrideURI)
+	if err != nil {
+		t.Fatalf("DecodeURI override: %v", err)
+	}
+	if override.VK != "overrideHash7" {
+		t.Fatalf("override VK = %q", override.VK)
+	}
+
+	if _, err := st.AddClient("bad", 0, "https://oauth.vk.com/blank.html#access_token=vk1.a.secret"); err == nil {
+		t.Fatal("access tokens must be rejected")
+	}
+}

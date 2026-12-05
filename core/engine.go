@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -52,7 +53,8 @@ type EngineConfig struct {
 	DeviceID       string
 	TurnProvider   transport.TurnCredentialsProvider
 	TurnTransport  string // "udp" (default) or "tcp"
-	RTPPayloadType uint8  // 111 (Opus audio, default) or 96 (H.264 video)
+	RTPPayloadType uint8  // legacy: 111 maps to audio SRTP mode, 96 to video
+	SRTPMode       string // "unified" (default), "audio" or "video"
 	ProtectSocket  transport.SocketProtector
 	BootstrapDNS   string // Optional pre-connect DNS IP/host:port (e.g. "77.88.8.8") for whitelists
 	Autopilot      transport.AutopilotConfig
@@ -181,39 +183,57 @@ func (e *ClientEngine) connectActiveTransport(ctx context.Context) error {
 		}
 	}
 
-	var creds transport.TurnCredentials
-	if active == transport.ModeTurn && e.cfg.DialStreamFn == nil {
-		if e.cfg.TurnProvider == nil {
-			return errors.New("core: TurnProvider is required for TURN mode")
-		}
-		creds, err = e.cfg.TurnProvider.GetCredentials(ctx)
+	needTurnCreds := active == transport.ModeTurn && e.cfg.DialStreamFn == nil
+	if needTurnCreds && e.cfg.TurnProvider == nil {
+		return errors.New("core: TurnProvider is required for TURN mode")
+	}
+	multiProvider, _ := e.cfg.TurnProvider.(transport.MultiTurnCredentialsProvider)
+
+	var baseCreds transport.TurnCredentials
+	if needTurnCreds && multiProvider == nil {
+		creds, err := e.cfg.TurnProvider.GetCredentials(ctx)
 		if err != nil {
 			return fmt.Errorf("get TURN credentials: %w", err)
 		}
 		if len(creds.URLs) == 0 {
 			return errors.New("core: TurnProvider returned zero TURN URLs")
 		}
+		baseCreds = creds
 	}
 
 	var newSessions []*transport.Session
 	var senders []transport.StreamSender
+	var lastErr error
 
 	for i := 0; i < streamCount; i++ {
-		sess, err := e.dialOneStream(ctx, i+1, active, remoteAddr, creds)
-		if err != nil {
-			// Close previously opened streams if partial failure during initial connect.
-			if len(newSessions) == 0 && i == streamCount-1 {
-				return err
+		var streamCreds transport.TurnCredentials
+		if needTurnCreds {
+			if multiProvider != nil {
+				streamCreds, err = e.streamCredentials(ctx, i+1, multiProvider)
+			} else {
+				streamCreds = baseCreds
 			}
+			if err != nil {
+				lastErr = err
+				e.logf("[STREAM #%d] initial credentials failed: %v", i+1, err)
+				continue
+			}
+		}
+		sess, err := e.dialOneStream(ctx, i+1, active, remoteAddr, streamCreds)
+		if err != nil {
+			lastErr = err
 			e.logf("[STREAM #%d] initial connect failed: %v", i+1, err)
 			continue
 		}
 		newSessions = append(newSessions, sess)
 		senders = append(senders, sess)
-		e.startSessionReceiver(ctx, sess, active, remoteAddr, creds)
+		e.startSessionReceiver(ctx, sess, active, remoteAddr, streamCreds)
 	}
 
 	if len(newSessions) == 0 {
+		if lastErr != nil {
+			return lastErr
+		}
 		return errors.New("core: failed to establish any QUICTT stream")
 	}
 
@@ -234,6 +254,30 @@ func (e *ClientEngine) connectActiveTransport(ctx context.Context) error {
 	e.setState(StateConnected)
 	e.logf("[ENGINE] connected mode=%s streams=%d ip=%s", active, len(newSessions), e.assignedCfg.AssignedIP)
 	return nil
+}
+
+// streamCredentials asks a multi-credential provider for a fresh set for one stream.
+func (e *ClientEngine) streamCredentials(ctx context.Context, streamID int, provider transport.MultiTurnCredentialsProvider) (transport.TurnCredentials, error) {
+	creds, err := provider.GetCredentialsForStream(ctx, streamID)
+	if err != nil {
+		return transport.TurnCredentials{}, fmt.Errorf("stream %d TURN credentials: %w", streamID, err)
+	}
+	if len(creds.URLs) == 0 {
+		return transport.TurnCredentials{}, fmt.Errorf("stream %d: TURN provider returned zero URLs", streamID)
+	}
+	return creds, nil
+}
+
+// srtpMode resolves the masking profile. Explicit SRTPMode wins; otherwise the
+// legacy RTP payload type keeps its old meaning (111 = audio, 96 = video).
+func (e *ClientEngine) srtpMode() obfs.SRTPMode {
+	if strings.TrimSpace(e.cfg.SRTPMode) != "" {
+		return obfs.ParseSRTPMode(e.cfg.SRTPMode)
+	}
+	if e.cfg.RTPPayloadType == 96 {
+		return obfs.SRTPModeVideo
+	}
+	return obfs.SRTPModeUnified
 }
 
 func (e *ClientEngine) dialOneStream(
@@ -263,16 +307,13 @@ func (e *ClientEngine) dialOneStream(
 			return nil, dialErr
 		}
 		ssrc := randomUint32()
-		pt := e.cfg.RTPPayloadType
-		if pt == 0 {
-			pt = 111
-		}
-		rtpConn, wrapErr := obfs.WrapRTPPacketConn(relay, ssrc, pt, e.obfsKey)
+		mode := e.srtpMode()
+		srtpConn, wrapErr := obfs.WrapSRTPPacketConn(relay, ssrc, mode, e.obfsKey)
 		if wrapErr != nil {
 			_ = relayCloser.Close()
 			return nil, wrapErr
 		}
-		pktConn = rtpConn
+		pktConn = srtpConn
 		closer = relayCloser
 	} else {
 		rawUDP, listenErr := transport.ListenProtectedPacket(ctx, e.cfg.ProtectSocket)
@@ -335,6 +376,22 @@ func (e *ClientEngine) reconnectSlot(
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+
+	// VK-style providers issue short-lived, single-allocation credentials, so a
+	// reconnecting slot must request a fresh set instead of reusing the old one.
+	if active == transport.ModeTurn && e.cfg.DialStreamFn == nil && e.cfg.TurnProvider != nil {
+		if multi, ok := e.cfg.TurnProvider.(transport.MultiTurnCredentialsProvider); ok {
+			if fresh, fetchErr := e.streamCredentials(dialCtx, streamID, multi); fetchErr == nil {
+				creds = fresh
+			} else {
+				e.logf("[STREAM #%d] credentials refresh failed: %v (reusing cached)", streamID, fetchErr)
+			}
+		} else if fresh, fetchErr := e.cfg.TurnProvider.GetCredentials(dialCtx); fetchErr == nil && len(fresh.URLs) > 0 {
+			creds = fresh
+		} else if fetchErr != nil {
+			e.logf("[STREAM #%d] credentials refresh failed: %v (reusing cached)", streamID, fetchErr)
+		}
+	}
 
 	replacement, err := e.dialOneStream(dialCtx, streamID, active, remoteAddr, creds)
 	if err != nil {

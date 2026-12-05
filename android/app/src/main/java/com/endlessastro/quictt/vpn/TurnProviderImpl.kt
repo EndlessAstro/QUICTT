@@ -7,6 +7,8 @@ import com.endlessastro.quictt.core.mobile.TurnProvider
 import com.endlessastro.quictt.data.AppRepository
 import com.endlessastro.quictt.policy.TurnSourceKind
 import com.endlessastro.quictt.policy.TurnSourceParser
+import com.endlessastro.quictt.vk.VkSpecCodec
+import com.endlessastro.quictt.vk.VkTokenStore
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -45,7 +47,18 @@ class TurnProviderImpl(
 
     override fun fetchCredentials(): String {
         val settings = repo.settings.value
-        val parsed = TurnSourceParser.parse(settings.effectiveTurnSource())
+        val rawSource = settings.effectiveTurnSource()
+        VkSpecCodec.parse(rawSource)?.let { spec ->
+            return buildVkSpec(spec)
+        }
+        val parsed = TurnSourceParser.parse(rawSource)
+        if (parsed.kind == TurnSourceKind.EMPTY) {
+            // Profiles provisioned from the router Web UI may carry a VK call
+            // hash, so scanning the QR code is enough to enable hash mode.
+            selectedProfileVk(settings.selectedProfileId)?.let { vk ->
+                return VkSpecCodec.linkJson(vk)
+            }
+        }
         return when (parsed.kind) {
             TurnSourceKind.EMPTY -> error("TURN не настроен: вставьте ссылку или JSON в разделе «Настройки»")
             TurnSourceKind.DIRECT_URIS -> parsed.normalized
@@ -56,8 +69,43 @@ class TurnProviderImpl(
         }
     }
 
+    private fun selectedProfileVk(profileId: String?): String? = repo.profiles.value
+        .firstOrNull { it.id == profileId }
+        ?.parsed()
+        ?.getOrNull()
+        ?.vk
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Resolves a VK spec into the JSON object understood by `core/turnvk`.
+     * The settings blob carries only the [VkSpecCodec.STORED_TOKEN] placeholder;
+     * the real token is read from the encrypted store at connect time.
+     */
+    private fun buildVkSpec(spec: VkSpecCodec.VkSpec): String {
+        if (spec.callLink.isNotEmpty()) {
+            return VkSpecCodec.linkJson(spec.callLink)
+        }
+        val token = if (spec.accessToken.isNotEmpty() && !spec.usesStoredToken) {
+            spec.accessToken
+        } else {
+            VkTokenStore(context).load()
+        }
+        require(!token.isNullOrBlank()) {
+            "VK: токен не найден — войдите в VK на вкладке «Настройки» или вставьте токен вручную"
+        }
+        return VkSpecCodec.tokenJson(token)
+    }
+
     fun testFetchSummary(): Result<String> = runCatching {
         val raw = fetchCredentials()
+        VkSpecCodec.parse(raw)?.let { spec ->
+            return@runCatching if (spec.callLink.isNotEmpty()) {
+                "OK: VK Calls по ссылке/хешу звонка — TURN-учётки запросятся при подключении"
+            } else {
+                "OK: VK Calls по токену — звонок и TURN-учётки будут созданы при подключении"
+            }
+        }
         if (raw.trimStart().startsWith("{")) {
             val payload = json.decodeFromString<NormalizedTurnPayload>(raw)
             "OK: ${payload.urls.size} адрес(ов) (${payload.urls.firstOrNull() ?: "-"})"

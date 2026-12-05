@@ -7,6 +7,7 @@
   export let onRefresh = async () => {};
 
   let newName = '';
+  let newVk = '';
   let busy = false;
   let detectingHost = false;
   let error = '';
@@ -34,9 +35,11 @@
     try {
       const created = await apiPost('/api/clients', {
         name: newName.trim(),
-        host: publicHost.trim()
+        host: publicHost.trim(),
+        vk: newVk.trim()
       });
       newName = '';
+      newVk = '';
       await onRefresh();
       qrClient = created;
     } catch (e) {
@@ -108,6 +111,16 @@
         type="text"
         bind:value={newName}
         placeholder="Например, Phone-1 или Laptop"
+      />
+    </div>
+    <div class="field" style="flex:1;min-width:220px;margin-bottom:0;">
+      <label for="new-client-vk">VK Calls: ссылка или хеш звонка (необязательно)</label>
+      <input
+        id="new-client-vk"
+        class="input mono"
+        type="text"
+        bind:value={newVk}
+        placeholder="https://vk.com/call/join/…"
       />
     </div>
     <button type="submit" class="btn btn-primary" disabled={busy}>

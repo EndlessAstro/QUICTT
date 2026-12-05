@@ -40,10 +40,13 @@ type ClientRecord struct {
 	AssignedIP string `json:"assigned_ip"`
 	Disabled   bool   `json:"disabled"`
 	ExpiresAt  int64  `json:"expires_at"` // Unix seconds, 0 = never
-	TxBytes    uint64 `json:"tx_bytes"`
-	RxBytes    uint64 `json:"rx_bytes"`
-	CreatedAt  int64  `json:"created_at"`
-	LastSeen   int64  `json:"last_seen"`
+	// VK is an optional VK Calls join link/hash handed to this client's
+	// quictt:// profile. Access tokens are never stored here.
+	VK        string `json:"vk,omitempty"`
+	TxBytes   uint64 `json:"tx_bytes"`
+	RxBytes   uint64 `json:"rx_bytes"`
+	CreatedAt int64  `json:"created_at"`
+	LastSeen  int64  `json:"last_seen"`
 }
 
 // ServerConfig holds persisted daemon, network, Netcraze tag, and client configuration.
@@ -336,12 +339,20 @@ func (s *Store) SetListenAddresses(listenAddr, webUIAddr string) error {
 }
 
 // AddClient creates a new client record with a unique token and IP in SubnetCIDR.
-func (s *Store) AddClient(name string, expiresAt int64) (ClientRecord, error) {
+// An optional VK Calls join link/hash can be attached to the generated profile.
+func (s *Store) AddClient(name string, expiresAt int64, vkLink ...string) (ClientRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if strings.TrimSpace(name) == "" {
 		name = fmt.Sprintf("Device-%d", len(s.cfg.Clients)+1)
+	}
+	vk := ""
+	if len(vkLink) > 0 {
+		vk = strings.TrimSpace(vkLink[0])
+	}
+	if err := protocol.ValidateVKLink(vk); err != nil {
+		return ClientRecord{}, err
 	}
 	ip, err := s.allocateIPLocked()
 	if err != nil {
@@ -362,6 +373,7 @@ func (s *Store) AddClient(name string, expiresAt int64) (ClientRecord, error) {
 		Token:      hex.EncodeToString(tokRaw[:]),
 		AssignedIP: ip,
 		ExpiresAt:  expiresAt,
+		VK:         vk,
 		CreatedAt:  time.Now().Unix(),
 	}
 	s.cfg.Clients = append(s.cfg.Clients, rec)
@@ -471,7 +483,8 @@ func (s *Store) AddTraffic(clientID string, tx, rx uint64) {
 }
 
 // ClientURI generates a quictt:// URI for clientID using hostOverride or PublicHost.
-func (s *Store) ClientURI(clientID, hostOverride, modeOverride string) (string, error) {
+// An optional vkLink override is embedded as the profile's VK call join link.
+func (s *Store) ClientURI(clientID, hostOverride, modeOverride string, vkLink ...string) (string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -506,6 +519,11 @@ func (s *Store) ClientURI(clientID, hostOverride, modeOverride string) (string, 
 		mode = "direct"
 	}
 
+	vk := found.VK
+	if len(vkLink) > 0 && strings.TrimSpace(vkLink[0]) != "" {
+		vk = strings.TrimSpace(vkLink[0])
+	}
+
 	prof := protocol.Profile{
 		V:           protocol.ProtocolVersion,
 		Name:        found.Name,
@@ -518,6 +536,7 @@ func (s *Store) ClientURI(clientID, hostOverride, modeOverride string) (string, 
 		MTU:         s.cfg.MTU,
 		DNS:         append([]string(nil), s.cfg.DNS...),
 		TurnStreams: protocol.DefaultTurnStreams,
+		VK:          vk,
 	}
 	return protocol.EncodeURI(prof)
 }

@@ -39,6 +39,7 @@ func main() {
 	addClient := flag.String("add-client", "", "create a new client with the given name, print quictt:// URI, and exit")
 	listClients := flag.Bool("list-clients", false, "list configured clients and exit")
 	showURI := flag.String("show-uri", "", "print quictt:// URI for client ID and exit")
+	vkLink := flag.String("vk-link", "", "optional VK Calls join link/hash embedded in generated quictt:// profiles (hash mode only, never a token)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -87,11 +88,11 @@ func main() {
 	}
 
 	if *addClient != "" {
-		rec, err := store.AddClient(*addClient, 0)
+		rec, err := store.AddClient(*addClient, 0, *vkLink)
 		if err != nil {
 			log.Fatalf("[CLIENT] %v", err)
 		}
-		uri, err := store.ClientURI(rec.ID, *publicHost, "")
+		uri, err := store.ClientURI(rec.ID, *publicHost, "", *vkLink)
 		if err != nil {
 			log.Fatalf("[CLIENT] %v", err)
 		}
@@ -114,7 +115,7 @@ func main() {
 	}
 
 	if *showURI != "" {
-		uri, err := store.ClientURI(*showURI, *publicHost, "")
+		uri, err := store.ClientURI(*showURI, *publicHost, "", *vkLink)
 		if err != nil {
 			log.Fatalf("[CLIENT] %v", err)
 		}
