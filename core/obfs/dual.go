@@ -39,6 +39,7 @@ type DualConn struct {
 	seq            atomic.Uint32
 	droppedPackets atomic.Uint64
 	junkPackets    atomic.Uint64
+	probePackets   atomic.Uint64
 
 	peersMu sync.RWMutex
 	peers   map[string]peerObfsState
@@ -74,6 +75,9 @@ func (c *DualConn) DroppedPackets() uint64 { return c.droppedPackets.Load() }
 
 // JunkPackets returns how many authenticated handshake junk frames were ignored.
 func (c *DualConn) JunkPackets() uint64 { return c.junkPackets.Load() }
+
+// ProbePackets returns how many authenticated stateless 0x04 path probes were echoed.
+func (c *DualConn) ProbePackets() uint64 { return c.probePackets.Load() }
 
 func (c *DualConn) setPeer(addr net.Addr, st peerObfsState) {
 	if addr == nil {
@@ -136,6 +140,12 @@ func (c *DualConn) ReadFrom(p []byte) (int, net.Addr, error) {
 				switch plain[0] {
 				case directFrameJunk:
 					c.junkPackets.Add(1)
+					continue
+				case directFrameProbeReq:
+					if len(plain) >= 9 {
+						c.probePackets.Add(1)
+						_ = c.writeProbeEcho(plain[1:9], addr)
+					}
 					continue
 				case directFrameData:
 					c.setPeer(addr, peerObfsState{mode: peerDirect})
@@ -218,6 +228,26 @@ func (c *DualConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+func (c *DualConn) writeProbeEcho(probeID []byte, addr net.Addr) error {
+	if len(probeID) != 8 || addr == nil {
+		return nil
+	}
+	// Stateless 0x05 echo: [0x05][8B probeID][16B random pad], without touching c.peers.
+	plain := make([]byte, 1+8+16)
+	plain[0] = directFrameProbeEcho
+	copy(plain[1:9], probeID)
+	_, _ = rand.Read(plain[9:])
+
+	wire := make([]byte, directNonceSize+len(plain)+c.directAEAD.Overhead())
+	nonce := wire[:directNonceSize]
+	if _, err := rand.Read(nonce); err != nil {
+		return err
+	}
+	c.directAEAD.Seal(wire[directNonceSize:directNonceSize], nonce, plain, nil)
+	_, err := c.pc.WriteTo(wire, addr)
+	return err
 }
 
 func (c *DualConn) Close() error                       { return c.pc.Close() }

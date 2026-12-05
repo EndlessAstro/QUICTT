@@ -51,6 +51,8 @@ type EngineConfig struct {
 	Profile       protocol.Profile
 	DeviceID      string
 	TurnProvider  transport.TurnCredentialsProvider
+	ProtectSocket transport.SocketProtector
+	Autopilot     transport.AutopilotConfig
 	OnDownlink    func([]byte)
 	OnStateChange func(EngineState)
 	OnLog         func(string)
@@ -99,7 +101,7 @@ func NewClientEngine(cfg EngineConfig) (*ClientEngine, error) {
 
 	return &ClientEngine{
 		cfg:     cfg,
-		modes:   transport.NewModeManager(transport.Mode(cfg.Profile.Mode)),
+		modes:   transport.NewModeManagerWithConfig(transport.Mode(cfg.Profile.Mode), cfg.Autopilot),
 		pool:    transport.NewPool(2 * time.Minute),
 		gate:    transport.NewAllocateGate(200 * time.Millisecond),
 		tlsConf: tlsConf,
@@ -148,10 +150,23 @@ func (e *ClientEngine) Start(ctx context.Context) error {
 	return nil
 }
 
-func (e *ClientEngine) connectActiveTransport(ctx context.Context) error {
-	remoteAddr, err := net.ResolveUDPAddr("udp", fmt.Sprintf("%s:%d", e.cfg.Profile.Host, e.cfg.Profile.Port))
+func (e *ClientEngine) turnAvailable() bool {
+	return e.cfg.TurnProvider != nil || e.cfg.DialStreamFn != nil
+}
+
+func (e *ClientEngine) resolveRemoteAddr(ctx context.Context) (*net.UDPAddr, error) {
+	addrStr := fmt.Sprintf("%s:%d", e.cfg.Profile.Host, e.cfg.Profile.Port)
+	remoteAddr, err := transport.ResolveProtectedUDPAddr(ctx, addrStr, e.cfg.ProtectSocket)
 	if err != nil {
-		return fmt.Errorf("resolve server %s:%d: %w", e.cfg.Profile.Host, e.cfg.Profile.Port, err)
+		return nil, fmt.Errorf("resolve server %s: %w", addrStr, err)
+	}
+	return remoteAddr, nil
+}
+
+func (e *ClientEngine) connectActiveTransport(ctx context.Context) error {
+	remoteAddr, err := e.resolveRemoteAddr(ctx)
+	if err != nil {
+		return err
 	}
 
 	active := e.modes.ActiveTransport()
@@ -236,7 +251,7 @@ func (e *ClientEngine) dialOneStream(
 		}
 	} else if active == transport.ModeTurn {
 		turnAddr := creds.URLs[(streamID-1)%len(creds.URLs)]
-		relay, relayCloser, dialErr := transport.DialTURNRelay(ctx, turnAddr, creds, remoteAddr, e.gate)
+		relay, relayCloser, dialErr := transport.DialTURNRelayProtected(ctx, turnAddr, creds, remoteAddr, e.gate, e.cfg.ProtectSocket)
 		if dialErr != nil {
 			return nil, dialErr
 		}
@@ -249,7 +264,7 @@ func (e *ClientEngine) dialOneStream(
 		pktConn = rtpConn
 		closer = relayCloser
 	} else {
-		rawUDP, listenErr := net.ListenPacket("udp", ":0")
+		rawUDP, listenErr := transport.ListenProtectedPacket(ctx, e.cfg.ProtectSocket)
 		if listenErr != nil {
 			return nil, fmt.Errorf("listen udp: %w", listenErr)
 		}
@@ -313,6 +328,12 @@ func (e *ClientEngine) reconnectSlot(
 	replacement, err := e.dialOneStream(dialCtx, streamID, active, remoteAddr, creds)
 	if err != nil {
 		e.logf("[STREAM #%d] reconnect failed: %v", streamID, err)
+		if active == transport.ModeDirect {
+			if switchedTo, changed := e.modes.ReportDirectFailure(e.turnAvailable(), time.Now()); changed {
+				e.logf("[AUTOPILOT] direct failed repeatedly, switching to %s", switchedTo)
+				go e.switchTransport(ctx)
+			}
+		}
 		return
 	}
 
@@ -337,9 +358,49 @@ func (e *ClientEngine) reconnectSlot(
 	e.logf("[STREAM #%d] reconnected cleanly", streamID)
 }
 
+func (e *ClientEngine) switchTransport(ctx context.Context) {
+	if ctx == nil || ctx.Err() != nil {
+		return
+	}
+	e.setState(StateReconnecting)
+	if err := e.connectActiveTransport(ctx); err != nil {
+		e.logf("[AUTOPILOT] transport switch failed: %v", err)
+		e.setState(StateError)
+	}
+}
+
+// ProbeDirect sends a single stateless 0x04 AEAD path probe directly to the server
+// without tearing down or modifying any active TURN or QUIC sessions.
+func (e *ClientEngine) ProbeDirect(ctx context.Context) (time.Duration, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	remoteAddr, err := e.resolveRemoteAddr(ctx)
+	if err != nil {
+		return 0, err
+	}
+	rawUDP, err := transport.ListenProtectedPacket(ctx, e.cfg.ProtectSocket)
+	if err != nil {
+		return 0, fmt.Errorf("probe listen udp: %w", err)
+	}
+	defer func() { _ = rawUDP.Close() }()
+	return obfs.ProbeDirectPath(ctx, rawUDP, remoteAddr, e.obfsKey)
+}
+
+// SetNetworkState informs Autopilot about physical connectivity availability and handoffs.
+func (e *ClientEngine) SetNetworkState(available bool, networkType string) {
+	e.modes.SetNetworkAvailable(available)
+	if available {
+		e.modes.NotifyNetworkChanged(time.Now())
+	}
+	e.logf("[NET] available=%v type=%s", available, networkType)
+}
+
 func (e *ClientEngine) livenessLoop(ctx context.Context) {
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
+
+	var probing atomic.Bool
 
 	for {
 		select {
@@ -351,12 +412,39 @@ func (e *ClientEngine) livenessLoop(ctx context.Context) {
 			list := append([]*transport.Session(nil), e.sessions...)
 			e.mu.Unlock()
 
+			active := e.modes.ActiveTransport()
 			for _, sess := range list {
 				dec := sess.TickLiveness(now, screenOff)
 				if dec.Dead {
 					e.logf("[STREAM #%d] silent for %s -> replacing", sess.ID(), dec.SilentFor.Round(time.Second))
 					_ = sess.Close()
+					if active == transport.ModeDirect {
+						if switchedTo, changed := e.modes.ReportDirectFailure(e.turnAvailable(), now); changed {
+							e.logf("[AUTOPILOT] direct path lost, switching to %s", switchedTo)
+							go e.switchTransport(ctx)
+						}
+					}
+				} else if active == transport.ModeDirect && sess.State() == transport.StreamHealthy && sess.Misses() == 0 {
+					e.modes.ReportDirectTrafficHealthy()
 				}
+			}
+
+			if e.modes.ShouldProbeDirect(now) && probing.CompareAndSwap(false, true) {
+				go func(probeTime time.Time) {
+					defer probing.Store(false)
+					pCtx, pCancel := context.WithTimeout(ctx, 3*time.Second)
+					rtt, err := e.ProbeDirect(pCtx)
+					pCancel()
+					if err != nil {
+						e.modes.ReportDirectProbeFailure()
+						return
+					}
+					e.logf("[AUTOPILOT] 0x04 direct probe OK (rtt=%s)", rtt.Round(time.Millisecond))
+					if switchedTo, changed := e.modes.ReportDirectProbeSuccessAt(time.Now()); changed {
+						e.logf("[AUTOPILOT] direct path restored, switching back to %s", switchedTo)
+						e.switchTransport(ctx)
+					}
+				}(now)
 			}
 		}
 	}

@@ -171,10 +171,22 @@ func (c *turnRelayCloser) Close() error {
 // DialTURNRelay opens a UDP socket, authenticates with the TURN server, creates an allocation,
 // and returns the relayed net.PacketConn ready for CreatePermission / traffic to peerAddr.
 func DialTURNRelay(ctx context.Context, turnAddr string, creds TurnCredentials, peerAddr *net.UDPAddr, gate *AllocateGate) (net.PacketConn, io.Closer, error) {
+	return DialTURNRelayProtected(ctx, turnAddr, creds, peerAddr, gate, nil)
+}
+
+// DialTURNRelayProtected behaves like DialTURNRelay while optionally protecting the underlying
+// UDP socket and DNS lookup with SocketProtector (for Android VpnService).
+func DialTURNRelayProtected(ctx context.Context, turnAddr string, creds TurnCredentials, peerAddr *net.UDPAddr, gate *AllocateGate, protector SocketProtector) (net.PacketConn, io.Closer, error) {
 	if err := gate.Wait(ctx); err != nil {
 		return nil, nil, err
 	}
-	sock, err := net.ListenPacket("udp", ":0")
+	resolvedTurn := turnAddr
+	if protector != nil {
+		if udpAddr, err := ResolveProtectedUDPAddr(ctx, turnAddr, protector); err == nil {
+			resolvedTurn = udpAddr.String()
+		}
+	}
+	sock, err := ListenProtectedPacket(ctx, protector)
 	if err != nil {
 		return nil, nil, fmt.Errorf("turn listen udp: %w", err)
 	}
@@ -185,8 +197,8 @@ func DialTURNRelay(ctx context.Context, turnAddr string, creds TurnCredentials, 
 		family = turn.RequestedAddressFamilyIPv4
 	}
 	tc, err := turn.NewClient(&turn.ClientConfig{
-		STUNServerAddr:         turnAddr,
-		TURNServerAddr:         turnAddr,
+		STUNServerAddr:         resolvedTurn,
+		TURNServerAddr:         resolvedTurn,
 		Conn:                   sock,
 		Net:                    new(stdnet.Net),
 		Username:               creds.Username,

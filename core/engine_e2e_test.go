@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -407,4 +408,175 @@ type fixedTargetPacketConn struct {
 
 func (c *fixedTargetPacketConn) WriteTo(p []byte, _ net.Addr) (int, error) {
 	return c.PacketConn.WriteTo(p, c.target)
+}
+
+func startDualEchoServer(t *testing.T, obfsKey []byte, expectedToken string) (*net.UDPAddr, *obfs.DualConn, string) {
+	t.Helper()
+	cert, pin, err := transport.GenerateSelfSignedCert()
+	if err != nil {
+		t.Fatalf("GenerateSelfSignedCert: %v", err)
+	}
+	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP: %v", err)
+	}
+	dualConn, err := obfs.WrapDualPacketConn(udpConn, obfsKey)
+	if err != nil {
+		_ = udpConn.Close()
+		t.Fatalf("WrapDualPacketConn: %v", err)
+	}
+	tr := &quic.Transport{Conn: dualConn}
+	ln, err := tr.Listen(transport.ServerTLSConfig(cert), transport.QUICConfig())
+	if err != nil {
+		_ = tr.Close()
+		_ = dualConn.Close()
+		t.Fatalf("quic Listen: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		cancel()
+		_ = ln.Close()
+		_ = tr.Close()
+		_ = dualConn.Close()
+	})
+	go func() {
+		for {
+			qConn, err := ln.Accept(ctx)
+			if err != nil {
+				return
+			}
+			go serveEchoConn(ctx, qConn, expectedToken)
+		}
+	}()
+	return udpConn.LocalAddr().(*net.UDPAddr), dualConn, pin
+}
+
+func TestEngineAutopilotFallbackAndDirectProbeRecovery(t *testing.T) {
+	obfsKey := make([]byte, 32)
+	_, _ = rand.Read(obfsKey)
+	const token = "e2e-auto-token"
+
+	srvAddr, dualConn, pin := startDualEchoServer(t, obfsKey, token)
+	turnRelay := startUDPRelayForwarder(t, srvAddr)
+
+	var directBlocked atomic.Bool
+	received := make(chan []byte, 32)
+
+	eng, err := NewClientEngine(EngineConfig{
+		Profile: protocol.Profile{
+			V:           1,
+			Name:        "Autopilot Test",
+			Host:        "127.0.0.1",
+			Port:        srvAddr.Port,
+			Token:       token,
+			ObfsKey:     hex.EncodeToString(obfsKey),
+			CertPin:     pin,
+			Mode:        "auto",
+			MTU:         1280,
+			TurnStreams: 2,
+		},
+		DeviceID: "test-auto-device",
+		Autopilot: transport.AutopilotConfig{
+			FailThreshold:      2,
+			RecoverThreshold:   2,
+			ProbeInterval:      120 * time.Millisecond,
+			FastVerifyInterval: 80 * time.Millisecond,
+			SwitchCooldown:     50 * time.Millisecond,
+		},
+		OnDownlink: func(pkt []byte) { received <- pkt },
+		DialStreamFn: func(ctx context.Context, streamID int, mode transport.Mode, remoteAddr *net.UDPAddr, key []byte) (net.PacketConn, io.Closer, error) {
+			raw, err := net.ListenPacket("udp4", "127.0.0.1:0")
+			if err != nil {
+				return nil, nil, err
+			}
+			if mode == transport.ModeTurn {
+				pc := &fixedTargetPacketConn{PacketConn: raw, target: turnRelay.Addr()}
+				dc, wrapErr := obfs.WrapDirectPacketConn(pc, key)
+				if wrapErr != nil {
+					_ = raw.Close()
+					return nil, nil, wrapErr
+				}
+				return dc, raw, nil
+			}
+			if directBlocked.Load() {
+				_ = raw.Close()
+				return nil, nil, context.DeadlineExceeded
+			}
+			dc, wrapErr := obfs.WrapDirectPacketConn(raw, key)
+			if wrapErr != nil {
+				_ = raw.Close()
+				return nil, nil, wrapErr
+			}
+			return dc, raw, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewClientEngine: %v", err)
+	}
+	defer func() { _ = eng.Stop() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := eng.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if st := eng.Stats(); st.ActiveTransport != transport.ModeDirect {
+		t.Fatalf("expected initial ActiveTransport=direct, got %s", st.ActiveTransport)
+	}
+
+	// Simulate whitelist blocking direct UDP: close current session and block direct dials.
+	directBlocked.Store(true)
+	now := time.Now()
+	if switched, changed := eng.modes.ReportDirectFailure(true, now); changed || switched != transport.ModeDirect {
+		t.Fatalf("expected hold on failure #1")
+	}
+	if switched, changed := eng.modes.ReportDirectFailure(true, now.Add(10*time.Millisecond)); !changed || switched != transport.ModeTurn {
+		t.Fatalf("expected switch to TURN on failure #2")
+	}
+	eng.switchTransport(ctx)
+
+	if st := eng.Stats(); st.ActiveTransport != transport.ModeTurn || st.StreamCount != 2 {
+		t.Fatalf("expected ActiveTransport=turn with 2 streams, got %+v", st)
+	}
+
+	// Confirm traffic flows cleanly over TURN.
+	pkt := sampleIPv4Packet(42)
+	if err := eng.SendUplink(pkt); err != nil {
+		t.Fatalf("SendUplink over TURN: %v", err)
+	}
+	select {
+	case got := <-received:
+		if !bytes.Equal(got, pkt) {
+			t.Fatalf("TURN echo mismatch")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for TURN echo")
+	}
+
+	// Unblock direct UDP and run stateless 0x04 probe twice (via engine ProbeDirect) to recover to Direct.
+	directBlocked.Store(false)
+	for i := 0; i < 2; i++ {
+		time.Sleep(100 * time.Millisecond)
+		rtt, err := eng.ProbeDirect(ctx)
+		if err != nil {
+			t.Fatalf("ProbeDirect #%d: %v", i+1, err)
+		}
+		if rtt > time.Second {
+			t.Fatalf("unexpected loopback RTT: %v", rtt)
+		}
+		if switched, changed := eng.modes.ReportDirectProbeSuccessAt(time.Now()); changed {
+			if switched != transport.ModeDirect {
+				t.Fatalf("unexpected switch target %s", switched)
+			}
+			eng.switchTransport(ctx)
+		}
+	}
+
+	if st := eng.Stats(); st.ActiveTransport != transport.ModeDirect {
+		t.Fatalf("expected recovery to direct, got %s", st.ActiveTransport)
+	}
+	if dualConn.ProbePackets() < 2 {
+		t.Fatalf("expected server ProbePackets >= 2, got %d", dualConn.ProbePackets())
+	}
 }

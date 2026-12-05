@@ -17,9 +17,11 @@ import (
 )
 
 const (
-	directFrameJunk byte = 0x00
-	directFrameData byte = 0x01
-	directNonceSize      = chacha20poly1305.NonceSize // 12 bytes
+	directFrameJunk      byte = 0x00
+	directFrameData      byte = 0x01
+	directFrameProbeReq  byte = 0x04
+	directFrameProbeEcho byte = 0x05
+	directNonceSize           = chacha20poly1305.NonceSize // 12 bytes
 )
 
 var (
@@ -140,8 +142,10 @@ func (c *DirectConn) ReadFrom(p []byte) (int, net.Addr, error) {
 			continue
 		}
 		switch plain[0] {
-		case directFrameJunk:
-			c.junkPackets.Add(1)
+		case directFrameJunk, directFrameProbeEcho:
+			if plain[0] == directFrameJunk {
+				c.junkPackets.Add(1)
+			}
 			continue
 		case directFrameData:
 			payload := plain[1:]
