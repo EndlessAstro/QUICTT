@@ -92,6 +92,32 @@ class PolicySuiteTest {
     }
 
     @Test
+    fun profileVkAcceptsMultipleLinksAndRejectsEmbeddedTokens() {
+        val base = QuicttProfile(
+            name = "VK Router",
+            host = "myrouter.example.org",
+            token = "client-token-01",
+            obfsKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            certPin = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+            mode = "turn",
+            vk = "https://vk.com/call/join/abc123\nhttps://vk.com/call/join/def456"
+        )
+        val decoded = ProfileUriParser.decode(ProfileUriParser.encode(base)).getOrThrow()
+        assertEquals(base.vk, decoded.vk)
+
+        assertTrue(
+            runCatching {
+                ProfileUriParser.encode(base.copy(vk = "abc123\naccess_token=vk1.a.secret"))
+            }.isFailure
+        )
+        assertTrue(
+            runCatching {
+                ProfileUriParser.encode(base.copy(vk = "https://example.org/not-a-call"))
+            }.isFailure
+        )
+    }
+
+    @Test
     fun bootstrapDnsPresetResolvesExpectedIps() {
         assertEquals("", AppSettings(bootstrapDnsPreset = "system").resolvedBootstrapDnsIp())
         assertEquals("77.88.8.8", AppSettings(bootstrapDnsPreset = "yandex").resolvedBootstrapDnsIp())

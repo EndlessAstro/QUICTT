@@ -213,7 +213,7 @@
 
 **Цель:** клиент QUICTT получает TURN-учётки VK Calls и ходит через них, сохраняя собственный протокол (QUIC поверх TURN). Совместимость по проводу с qWDTT/csqtt не требуется — развиваем свою пару клиент + сервер.
 
-**Architecture:** `core/turnvk` реализует `transport.MultiTurnCredentialsProvider`: на каждый поток пула выдаёт отдельный набор учёток (VK ограничивает параллельные аллокации). Два режима: `hash` (пользователь вставляет ссылку/хеш звонка VK, вход анонимный) и `token` (пользователь логинится в VK через WebView, клиент сам создаёт звонок). Капча не решается автоматически — только человеком в WebView; при требовании капчи провайдер возвращает типизированную ошибку.
+**Architecture:** `core/turnvk` реализует `transport.MultiTurnCredentialsProvider`: на каждый поток пула выдаёт отдельный набор учёток (VK ограничивает параллельные аллокации). Два режима: `hash` (пользователь вставляет одну или несколько ссылок/хешей звонков VK, вход анонимный; потоки распределяются по звонкам, капчёвый/мёртвый звонок временно пропускается) и `token` (пользователь логинится в VK через WebView, клиент сам создаёт звонок). Капча не решается автоматически — только человеком в WebView; при требовании капчи провайдер возвращает типизированную ошибку.
 
 **File Map:** `core/turnvk/turnvk.go`, `core/turnvk/turnvk_test.go`, `core/transport/turn_provider.go`, `core/engine.go`, `core/mobile/bridge.go`, `android/app/src/main/java/com/endlessastro/quictt/vk/*.kt`, `android/.../ui/SettingsTab.kt`, `webui/src/...`, `docs/TURN_PROVIDERS.md`
 
@@ -242,7 +242,7 @@
 **Files:** `android/.../vk/VkLoginDialog.kt`, `vk/VkTokenStore.kt`, `vk/VkSpecCodec.kt`, modify `TurnProviderImpl.kt`, `SettingsTab.kt`, `AppRepository.kt`
 
 - [x] **Step 1:** WebView-логин VK OAuth (`response_type=token`), разбор `access_token` из redirect, хранение в `EncryptedSharedPreferences`; ручной ввод токена как fallback.
-- [x] **Step 2:** Поле «Ссылка/хеш звонка VK» + переключатель `хеш` / `токен`; `TurnProviderImpl` возвращает JSON `{"vk_call_link":...}` или `{"vk_access_token":...}`.
+- [x] **Step 2:** Поле «Ссылки/хеши звонков VK» + переключатель `хеш` / `токен`; `TurnProviderImpl` возвращает JSON `{"vk_call_links":[...]}` / `{"vk_call_link":...}` или `{"vk_access_token":...}`.
 - [x] **Step 3:** Кнопка «Проверить TURN» с человекочитаемым результатом (кол-во адресов, TTL, без секретов).
 
 ### Task 6.4: Усиленная SRTP-маскировка
