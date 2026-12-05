@@ -45,19 +45,20 @@
 9. **SRTP-маскировка вместо RTP v2 XOR:** `core/obfs/srtp.go` формирует SRTP-подобный пакет (16-байтный RTP-заголовок с per-packet CSRC, AES-CTR, HMAC-SHA1-80, случайный padding), режимы `audio`/`video`/`unified`. `DualConn` принимает оба формата и отвечает в формате собеседника, поэтому старые клиенты не ломаются.
 10. **Проверка перед релизом:** на Windows недоступны `-race` (нет cgo) и Android SDK; финальные `go test -race ./...` и сборка APK выполняются в GitHub Actions. VK API проверяется только на аккаунте/сети пользователя.
 11. **VK Teams как основной режим (Phase 6.1):** добавлен анонимный гостевой поток `auth/guest → startSession → getAuthToken → auth.anonymLogin → vchat.startConversation`, который не требует аккаунта VK, токена или ссылки на звонок. Один гость/звонок обслуживает 9 потоков, учётки кэшируются на 2 часа, действует бюджет 20 регистраций/10 мин. Режим кодируется маркером `vkteams` в поле `vk` (обратная совместимость схемы). Серверный `POST /api/vk/teams/call` создаёт звонок и отдаёт только его хеш для QR; TURN-учётки не сохраняются и не покидают сервер.
+12. **Параллельный дозвон пула (Phase 6.3):** все потоки TURN дозваниваются одновременно; ошибка выбирается по первой реальной причине (не `context canceled`), сессии сортируются по `ID`, учётки каждого потока сохраняются для переподключения. В лог добавлены `TURN allocate`/`TURN allocated`, handshake 15 с, бюджет подключения 45 с; при нуле сессий ошибка подсказывает проверить UDP-порт/фаервол/CGNAT.
 
 ---
 
-## Последняя локальная проверка (2026-12-06, Phase 6.1)
+## Последняя локальная проверка (2026-12-06, Phase 6.3)
 
-- Живой прогон VK Teams из Go: `auth/guest → startSession → getAuthToken → auth.anonymLogin → vchat.startConversation` — PASS, получены `join_link` и `turn_server` (2 адреса). Секреты не логировались.
-- `gofmt -l .` — чисто, `go build ./...`, `go vet ./...`, `go test -count=1 ./...` — PASS.
+- `gofmt -l .` — чисто, `go build ./...`, `go vet ./...`, `go test -count=1 ./...` — PASS (включая новый `TestStreamsDialInParallel`).
+- Кросс-сборки `linux/arm64`, `linux/mipsle` (softfloat), `linux/armv7` — PASS.
 - `npm.cmd run build` в `webui/` — PASS (Svelte-бандл собран в `server/api/dist`).
 - Android-сборка и `go test -race` выполняются в GitHub Actions (локально нет Android SDK и cgo).
 - Персональные данные не добавлены: примеры только `203.0.113.10` / `myrouter.netcraze.pro`; токены VK в профили/QR/логи не попадают.
 
 ## CI и релиз
 
-- GitHub Actions на `v0.3.2`: **Release** (Verify Go Test Suite + Build Entware + Build Android APK), **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests**, **Build Entware packages**, **Build Android Client** — все зелёные; Kotlin unit-тесты и APK собраны.
-- Релиз [`v0.3.2`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.2) опубликован: подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh` и `SHA256SUMS.txt`.
+- GitHub Actions на `v0.3.3`: **Release** (Verify Go Test Suite + Build Entware + Build Android APK), **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests**, **Build Entware packages**, **Build Android Client** — проверяются в этом релизе; Kotlin unit-тесты и APK собираются там же.
+- Релиз [`v0.3.3`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.3): подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh` и `SHA256SUMS.txt`.
 - Осталось: боевая проверка на устройстве пользователя — автопереход с хешей на VK Teams, чистый режим VK Teams, `token`, импорт QR.
