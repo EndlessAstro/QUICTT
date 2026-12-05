@@ -2,7 +2,7 @@
 
 Все значимые изменения в проекте QUICTT фиксируются в этом файле в формате [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
-## [Unreleased]
+## [0.3.1] - 2026-12-06
 
 ### Added
 - **VK Teams (анонимный гость) — новый основной режим (`core/turnvk/teams.go`):** цепочка `auth/guest → aim/startSession → okcalls/getAuthToken → auth.anonymLogin → vchat.startConversation` создаёт собственный звонок и получает TURN-учётки **без аккаунта VK, токена и ссылки на звонок**. Один гость/звонок обслуживает до 9 потоков, учётки кэшируются на 2 часа, действует бюджет 20 регистраций за 10 минут, пауза 1 минута после rate limit. В Android появился чип **«VK Teams (авто)»**; в профиле режим кодируется маркером `vkteams`.
