@@ -54,6 +54,7 @@ type EngineConfig struct {
 	TurnTransport  string // "udp" (default) or "tcp"
 	RTPPayloadType uint8  // 111 (Opus audio, default) or 96 (H.264 video)
 	ProtectSocket  transport.SocketProtector
+	BootstrapDNS   string // Optional pre-connect DNS IP/host:port (e.g. "77.88.8.8") for whitelists
 	Autopilot      transport.AutopilotConfig
 	OnDownlink     func([]byte)
 	OnStateChange  func(EngineState)
@@ -158,7 +159,7 @@ func (e *ClientEngine) turnAvailable() bool {
 
 func (e *ClientEngine) resolveRemoteAddr(ctx context.Context) (*net.UDPAddr, error) {
 	addrStr := fmt.Sprintf("%s:%d", e.cfg.Profile.Host, e.cfg.Profile.Port)
-	remoteAddr, err := transport.ResolveProtectedUDPAddr(ctx, addrStr, e.cfg.ProtectSocket)
+	remoteAddr, err := transport.ResolveProtectedUDPAddrWithDNS(ctx, addrStr, e.cfg.ProtectSocket, e.cfg.BootstrapDNS)
 	if err != nil {
 		return nil, fmt.Errorf("resolve server %s: %w", addrStr, err)
 	}
@@ -257,7 +258,7 @@ func (e *ClientEngine) dialOneStream(
 		if turnProto == "" {
 			turnProto = "udp"
 		}
-		relay, relayCloser, dialErr := transport.DialTURNRelayWithTransport(ctx, turnAddr, creds, remoteAddr, e.gate, e.cfg.ProtectSocket, turnProto)
+		relay, relayCloser, dialErr := transport.DialTURNRelayWithOptions(ctx, turnAddr, creds, remoteAddr, e.gate, e.cfg.ProtectSocket, turnProto, e.cfg.BootstrapDNS)
 		if dialErr != nil {
 			return nil, dialErr
 		}

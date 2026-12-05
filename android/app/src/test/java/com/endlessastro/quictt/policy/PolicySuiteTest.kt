@@ -1,5 +1,6 @@
 package com.endlessastro.quictt.policy
 
+import com.endlessastro.quictt.data.AppSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -88,5 +89,13 @@ class PolicySuiteTest {
         assertTrue(ProfileUriParser.decode(uri).map { it.copy(mtu = 900) }.mapCatching {
             ProfileUriParser.validate(it)
         }.isFailure)
+    }
+
+    @Test
+    fun bootstrapDnsPresetResolvesExpectedIps() {
+        assertEquals("", AppSettings(bootstrapDnsPreset = "system").resolvedBootstrapDnsIp())
+        assertEquals("77.88.8.8", AppSettings(bootstrapDnsPreset = "yandex").resolvedBootstrapDnsIp())
+        assertEquals("1.1.1.1", AppSettings(bootstrapDnsPreset = "cloudflare").resolvedBootstrapDnsIp())
+        assertEquals("8.8.8.8", AppSettings(bootstrapDnsPreset = "google").resolvedBootstrapDnsIp())
     }
 }

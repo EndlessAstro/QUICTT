@@ -9,6 +9,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/EndlessAstro/QUICTT/core"
@@ -16,7 +17,7 @@ import (
 	"github.com/EndlessAstro/QUICTT/core/transport"
 )
 
-const version = "0.2.1"
+const version = "0.2.2"
 
 // SocketProtector marks outbound socket file descriptors so Android VpnService
 // excludes them from the active VPN tunnel route.
@@ -164,11 +165,40 @@ type Controller struct {
 	turnTransport       string
 	rtpPayloadType      uint8
 	turnStreamsOverride int
+	bootstrapDNS        string
 	engine              *core.ClientEngine
 	engineCancel        context.CancelFunc
 	tunFile             io.ReadWriteCloser
 	sink                PacketSink
 	tunDone             chan struct{}
+
+	loggedFirstUplink   atomic.Bool
+	loggedFirstDownlink atomic.Bool
+	lastUplinkErrSec    atomic.Int64
+	lastDownlinkErrSec  atomic.Int64
+}
+
+// SetBootstrapDNS sets an optional pre-connect DNS server (e.g. "77.88.8.8") used to resolve
+// the QUICTT server host and TURN relays before the VPN tunnel comes up.
+func (c *Controller) SetBootstrapDNS(dns string) {
+	c.mu.Lock()
+	c.bootstrapDNS = strings.TrimSpace(dns)
+	c.mu.Unlock()
+}
+
+func (c *Controller) emitLog(line string) {
+	if c.listener != nil {
+		c.listener.OnLog(line)
+	}
+}
+
+func shouldLogRateLimited(lastUnixSec *atomic.Int64) bool {
+	now := time.Now().Unix()
+	prev := lastUnixSec.Load()
+	if now-prev < 5 {
+		return false
+	}
+	return lastUnixSec.CompareAndSwap(prev, now)
 }
 
 // ConfigureRuntime applies mobile-specific TURN transport ("udp"/"tcp"), RTP payload type (111/96),
@@ -231,7 +261,10 @@ func (c *Controller) connectWithDialer(uri string, modeOverride string, deviceID
 	turnProto := c.turnTransport
 	rtpPT := c.rtpPayloadType
 	streamsOverride := c.turnStreamsOverride
+	bootstrapDNS := c.bootstrapDNS
 	c.mu.Unlock()
+	c.loggedFirstUplink.Store(false)
+	c.loggedFirstDownlink.Store(false)
 
 	if streamsOverride >= 1 && streamsOverride <= protocol.MaxTurnStreams {
 		prof.TurnStreams = streamsOverride
@@ -244,6 +277,7 @@ func (c *Controller) connectWithDialer(uri string, modeOverride string, deviceID
 		TurnTransport:  turnProto,
 		RTPPayloadType: rtpPT,
 		ProtectSocket:  protectorFn,
+		BootstrapDNS:   bootstrapDNS,
 		Autopilot:      transport.DefaultAutopilotConfig(),
 		DialStreamFn:   dialFn,
 		OnDownlink:     c.handleDownlink,
@@ -318,9 +352,17 @@ func (c *Controller) handleDownlink(pkt []byte) {
 	c.mu.Unlock()
 
 	if tunF != nil {
-		_, _ = tunF.Write(pkt)
+		if _, err := tunF.Write(pkt); err != nil {
+			if shouldLogRateLimited(&c.lastDownlinkErrSec) {
+				c.emitLog(fmt.Sprintf("[TUN] downlink write err (len=%d): %v", len(pkt), err))
+			}
+		} else if c.loggedFirstDownlink.CompareAndSwap(false, true) {
+			c.emitLog(fmt.Sprintf("[TUN] first downlink pkt len=%d", len(pkt)))
+		}
 	} else if sink != nil {
-		_ = sink.WritePacket(pkt)
+		if err := sink.WritePacket(pkt); err == nil && c.loggedFirstDownlink.CompareAndSwap(false, true) {
+			c.emitLog(fmt.Sprintf("[TUN] first downlink pkt len=%d", len(pkt)))
+		}
 	}
 }
 
@@ -368,7 +410,13 @@ func (c *Controller) AttachTun(fd int32, mtu int32) error {
 			}
 			pkt := make([]byte, n)
 			copy(pkt, buf[:n])
-			_ = eng.SendUplink(pkt)
+			if err := eng.SendUplink(pkt); err != nil {
+				if shouldLogRateLimited(&c.lastUplinkErrSec) {
+					c.emitLog(fmt.Sprintf("[TUN] uplink send err (len=%d): %v", len(pkt), err))
+				}
+			} else if c.loggedFirstUplink.CompareAndSwap(false, true) {
+				c.emitLog(fmt.Sprintf("[TUN] first uplink pkt len=%d", len(pkt)))
+			}
 		}
 	}()
 	return nil

@@ -32,6 +32,7 @@ data class AppSettings(
     val turnTransport: String = "udp",
     val rtpPayloadType: Int = 111,
     val turnStreams: Int = 6,
+    val bootstrapDnsPreset: String = "system",
     val dnsPreset: String = "auto",
     val splitTunnelEnabled: Boolean = false,
     val excludedPackages: Set<String> = emptySet(),
@@ -42,6 +43,13 @@ data class AppSettings(
 
     fun hasTurnConfigured(): Boolean =
         turnUris.isNotBlank() || turnProviderUrl.isNotBlank() || externalTurnAuthority.isNotBlank()
+
+    fun resolvedBootstrapDnsIp(): String = when (bootstrapDnsPreset) {
+        "yandex" -> "77.88.8.8"
+        "cloudflare" -> "1.1.1.1"
+        "google" -> "8.8.8.8"
+        else -> ""
+    }
 
     fun resolvedDnsList(serverDefaults: List<String>): List<String> = when (dnsPreset) {
         "cloudflare" -> listOf("1.1.1.1", "1.0.0.1")

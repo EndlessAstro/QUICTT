@@ -197,6 +197,7 @@ QUICTT/
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — компонентная архитектура и потоки данных
 - [`docs/PROTOCOL.md`](docs/PROTOCOL.md) — спецификация протокола QUICTT v1 и формата `quictt://`
+- [`docs/TURN_PROVIDERS.md`](docs/TURN_PROVIDERS.md) — подключение внешних TURN-провайдеров (`coturn`, Cloudflare, HTTP JSON, `ContentProvider`)
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — план этапов разработки и критерии проверки
 - [`docs/STATUS.md`](docs/STATUS.md) — текущий прогресс и журнал решений
 - [`CHANGELOG.md`](CHANGELOG.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)

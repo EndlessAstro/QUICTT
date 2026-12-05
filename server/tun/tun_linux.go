@@ -55,8 +55,8 @@ func Open(cfg Config) (Device, error) {
 			return nil, err
 		}
 	} else {
-		// Still ensure MTU matches QUICTT profile even when NDMS handles IP/UP/ACL.
-		_ = exec.Command("ip", "link", "set", "dev", actualName, "mtu", strconv.Itoa(cfg.MTU)).Run()
+		// Ensure kernel MTU, IPv4 subnet route, and UP link state even when NDMS manages OpkgTun.
+		_ = configureLinuxInterface(actualName, cfg)
 	}
 
 	return &linuxDevice{

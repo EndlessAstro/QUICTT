@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -62,6 +63,13 @@ func DialProtectedTCP(ctx context.Context, addr string, protector SocketProtecto
 // ResolveProtectedUDPAddr resolves host:port using a protected DNS transport when
 // protector is provided so DNS lookups do not loop back into Android's VpnService TUN.
 func ResolveProtectedUDPAddr(ctx context.Context, hostPort string, protector SocketProtector) (*net.UDPAddr, error) {
+	return ResolveProtectedUDPAddrWithDNS(ctx, hostPort, protector, "")
+}
+
+// ResolveProtectedUDPAddrWithDNS resolves host:port using an optional bootstrapDNS server
+// (for pre-connect whitelist resolution, e.g. "77.88.8.8" or "77.88.8.8:53") and optional
+// SocketProtector so DNS queries bypass any active VpnService TUN.
+func ResolveProtectedUDPAddrWithDNS(ctx context.Context, hostPort string, protector SocketProtector, bootstrapDNS string) (*net.UDPAddr, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -76,15 +84,27 @@ func ResolveProtectedUDPAddr(ctx context.Context, hostPort string, protector Soc
 	if ip := net.ParseIP(host); ip != nil {
 		return &net.UDPAddr{IP: ip, Port: port}, nil
 	}
-	if protector == nil {
+
+	dnsTarget := strings.TrimSpace(bootstrapDNS)
+	if dnsTarget != "" {
+		if _, _, splitErr := net.SplitHostPort(dnsTarget); splitErr != nil {
+			dnsTarget = net.JoinHostPort(dnsTarget, "53")
+		}
+	}
+	if protector == nil && dnsTarget == "" {
 		return net.ResolveUDPAddr("udp", hostPort)
 	}
 
 	resolver := &net.Resolver{
 		PreferGo: true,
 		Dial: func(dialCtx context.Context, network, address string) (net.Conn, error) {
-			d := net.Dialer{
-				Control: func(_, _ string, rawConn syscall.RawConn) error {
+			target := address
+			if dnsTarget != "" {
+				target = dnsTarget
+			}
+			d := net.Dialer{Timeout: 4 * time.Second}
+			if protector != nil {
+				d.Control = func(_, _ string, rawConn syscall.RawConn) error {
 					var protectErr error
 					if err := rawConn.Control(func(fd uintptr) {
 						if !protector(int(fd)) {
@@ -94,9 +114,9 @@ func ResolveProtectedUDPAddr(ctx context.Context, hostPort string, protector Soc
 						return err
 					}
 					return protectErr
-				},
+				}
 			}
-			return d.DialContext(dialCtx, network, address)
+			return d.DialContext(dialCtx, network, target)
 		},
 	}
 

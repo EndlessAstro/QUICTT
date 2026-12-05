@@ -198,12 +198,18 @@ func DialTURNRelayProtected(ctx context.Context, turnAddr string, creds TurnCred
 // DialTURNRelayWithTransport connects to a TURN server over either "udp" (default) or "tcp"
 // (using turn.NewSTUNConn over TCP), protecting outbound sockets via protector when supplied.
 func DialTURNRelayWithTransport(ctx context.Context, turnAddr string, creds TurnCredentials, peerAddr *net.UDPAddr, gate *AllocateGate, protector SocketProtector, transportProto string) (net.PacketConn, io.Closer, error) {
+	return DialTURNRelayWithOptions(ctx, turnAddr, creds, peerAddr, gate, protector, transportProto, "")
+}
+
+// DialTURNRelayWithOptions connects to a TURN server over either "udp" (default) or "tcp",
+// resolving the TURN server address with optional bootstrapDNS and protecting sockets via protector.
+func DialTURNRelayWithOptions(ctx context.Context, turnAddr string, creds TurnCredentials, peerAddr *net.UDPAddr, gate *AllocateGate, protector SocketProtector, transportProto string, bootstrapDNS string) (net.PacketConn, io.Closer, error) {
 	if err := gate.Wait(ctx); err != nil {
 		return nil, nil, err
 	}
 	resolvedTurn := turnAddr
-	if protector != nil {
-		if udpAddr, err := ResolveProtectedUDPAddr(ctx, turnAddr, protector); err == nil {
+	if protector != nil || strings.TrimSpace(bootstrapDNS) != "" {
+		if udpAddr, err := ResolveProtectedUDPAddrWithDNS(ctx, turnAddr, protector, bootstrapDNS); err == nil {
 			resolvedTurn = udpAddr.String()
 		}
 	}

@@ -113,6 +113,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         turnTransport: String,
         rtpPayloadType: Int,
         turnStreams: Int,
+        bootstrapDnsPreset: String,
         dnsPreset: String,
         wifiAutoPause: Boolean,
         trustedSsids: String
@@ -126,6 +127,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 turnTransport = turnTransport,
                 rtpPayloadType = rtpPayloadType,
                 turnStreams = turnStreams.coerceIn(1, 12),
+                bootstrapDnsPreset = bootstrapDnsPreset,
                 dnsPreset = dnsPreset,
                 wifiAutoPauseEnabled = wifiAutoPause,
                 trustedSsids = trustedSsids.trim()

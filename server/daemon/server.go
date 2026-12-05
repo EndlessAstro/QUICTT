@@ -71,6 +71,11 @@ type Server struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+
+	loggedFirstUplink   atomic.Bool
+	loggedFirstDownlink atomic.Bool
+	lastUplinkErrSec    atomic.Int64
+	lastDownlinkErrSec  atomic.Int64
 }
 
 // NewServer constructs a Server bound to store and tunDev. Call Start(ctx) to listen.
@@ -331,6 +336,12 @@ func (s *Server) handleConn(ctx context.Context, qConn *quic.Conn) {
 			}
 			if _, wErr := s.tunDev.WritePacket(payload); wErr == nil {
 				s.store.AddTraffic(ac.clientID, uint64(len(payload)), 0)
+				if s.loggedFirstUplink.CompareAndSwap(false, true) {
+					dst := net.IPv4(payload[16], payload[17], payload[18], payload[19]).String()
+					log.Printf("[TUN] first uplink pkt client=%s len=%d dst=%s", ac.clientID, len(payload), dst)
+				}
+			} else if shouldLogRateLimited(&s.lastUplinkErrSec) {
+				log.Printf("[TUN] WritePacket error (client=%s len=%d): %v", ac.clientID, len(payload), wErr)
 			}
 
 		case protocol.FrameNoisePing:
@@ -373,6 +384,12 @@ func (s *Server) tunDownlinkLoop(ctx context.Context) {
 		}
 		if err := target.conn.SendDatagram(frame); err == nil {
 			s.store.AddTraffic(target.clientID, 0, uint64(len(pkt)))
+			if s.loggedFirstDownlink.CompareAndSwap(false, true) {
+				src := net.IPv4(pkt[12], pkt[13], pkt[14], pkt[15]).String()
+				log.Printf("[TUN] first downlink pkt client=%s len=%d src=%s", target.clientID, len(pkt), src)
+			}
+		} else if shouldLogRateLimited(&s.lastDownlinkErrSec) {
+			log.Printf("[TUN] SendDatagram error (client=%s len=%d frame=%d): %v", target.clientID, len(pkt), len(frame), err)
 		}
 	}
 }
@@ -453,6 +470,15 @@ func (s *Server) selectConnForDownlink(dstIP4 [4]byte, pkt []byte) *activeConn {
 		}
 	}
 	return nil
+}
+
+func shouldLogRateLimited(lastUnixSec *atomic.Int64) bool {
+	now := time.Now().Unix()
+	prev := lastUnixSec.Load()
+	if now-prev < 5 {
+		return false
+	}
+	return lastUnixSec.CompareAndSwap(prev, now)
 }
 
 func reverseFlowKey(fk transport.FlowKey) transport.FlowKey {

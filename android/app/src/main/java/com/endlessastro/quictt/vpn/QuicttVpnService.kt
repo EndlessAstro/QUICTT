@@ -165,6 +165,7 @@ class QuicttVpnService : VpnService() {
                     settings.rtpPayloadType,
                     settings.turnStreams
                 )
+                ctrl.setBootstrapDNS(settings.resolvedBootstrapDnsIp())
 
                 val pm = getSystemService(PowerManager::class.java)
                 if (pm != null) {

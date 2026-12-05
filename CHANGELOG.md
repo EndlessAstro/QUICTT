@@ -2,6 +2,19 @@
 
 Все значимые изменения в проекте QUICTT фиксируются в этом файле в формате [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
+## [0.2.2] - 2026-12-05
+
+### Added
+- **DNS до подключения (Bootstrap DNS для белых списков):** в `core/transport/net_protect.go` (`ResolveProtectedUDPAddrWithDNS`), `ClientEngine`, `core/mobile/` (`SetBootstrapDNS`) и Android-настройках добавлен выбор DNS-сервера до запуска VPN (`Системный`, `Яндекс DNS 77.88.8.8`, `Cloudflare 1.1.1.1`, `Google 8.8.8.8`) для резолва домена роутера/VPS и TURN-реле в сетях с жёсткими ограничениями; выбранный DNS также передаётся внешнему `ContentProvider` через `extras["bootstrap_dns"]`.
+- **Документация и шаблоны TURN-провайдеров ([`docs/TURN_PROVIDERS.md`](docs/TURN_PROVIDERS.md)):** описана интеграция собственного `coturn` (Docker Compose), Cloudflare Calls TURN, HTTP/HTTPS WebRTC JSON-брокера (с готовым шаблоном на Python) и внешнего Android `ContentProvider` в рамках чистой границы `TurnCredentialsProvider`.
+- **Сквозная диагностика пакетов в журналах:** сервер и Android-клиент логируют первый прошедший uplink/downlink IP-пакет (`[TUN] first uplink/downlink pkt`) и выводят rate-limited ошибки записи в TUN / `SendDatagram`.
+
+### Fixed
+- **Сквозная передача трафика после установки QUIC-сессии (3 исправления одновременно):**
+  1. **Схема NDMS RCI `OpkgTun` и порядок инициализации (`server/ndms/rci.go`, `cmd/quictt-server/main.go`, `server/tun/tun_linux.go`):** исправлен формат JSON-команд RCI (`interface.<OpkgTunX>.security-level.private=true`, `ip.address`, `up=true`), `Activate()` вызывается до открытия `/dev/net/tun` (правило F569), `postRCI()` теперь проверяет `status="error"` в JSON-ответах с HTTP 200 OK, а `tun_linux.go` гарантирует поднятие интерфейса и маршрута `10.77.0.0/24` через `ip`.
+  2. **DNS-чёрная дыра в Netfilter (`scripts/entware/netfilter-hook.sh`, `server/config/store.go`):** удалено глобальное правило `REDIRECT --to-ports 53`, ломавшее все внешние DNS (`1.1.1.1`, `8.8.8.8`, `77.88.8.8`), с автоматической очисткой старых правил и точечным `DNAT` только для `10.77.0.1:53 -> br0:53`; добавлено отключение `rp_filter=0` для `opkgtun*`/`all`; DNS по умолчанию для клиентов изменён на `["1.1.1.1", "8.8.8.8"]`.
+  3. **Размер QUIC-дейтаграмм RFC 9221 (`core/transport/quic_conn.go`):** установлен `InitialPacketSize: 1350`, чтобы IPv4-пакеты MTU `1280` проходили через `SendDatagram` с первого пакета без скрытой ошибки `DatagramTooLargeError`.
+
 ## [0.2.1] - 2026-12-05
 
 ### Added

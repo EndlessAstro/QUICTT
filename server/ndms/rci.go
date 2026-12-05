@@ -16,7 +16,6 @@ import (
 const (
 	DefaultRCIBaseURL = "http://127.0.0.1:79/rci"
 	maxOpkgTunSlots   = 32
-	permitACLName     = "_QUICTT_PERMIT_ALL"
 )
 
 // ErrNotNDMS indicates that no local Netcraze/Keenetic RCI daemon is reachable
@@ -31,6 +30,7 @@ type OpkgTunSpec struct {
 	Tag        string `json:"tag"`         // e.g. QUICTT
 	Address    string `json:"address"`     // e.g. 10.77.0.1
 	Mask       string `json:"mask"`        // e.g. 255.255.255.0
+	MTU        int    `json:"mtu"`         // e.g. 1280
 }
 
 // Client communicates with the local Netcraze/Keenetic NDMS RCI HTTP API.
@@ -143,8 +143,9 @@ func (c *Client) fetchInterfaces(ctx context.Context) (map[string]rciIfaceInfo, 
 	return out, nil
 }
 
-// Activate configures description tag, private security-level, IPv4 address, TCP MSS clamping,
-// brings the interface up, applies permit-all ACL after up, and saves NDMS configuration.
+// Activate creates the OpkgTunX interface if absent, sets description tag, private security-level,
+// IPv4 address/mask, MTU, TCP MSS clamping, brings it UP, and saves NDMS configuration.
+// Must be invoked BEFORE opening /dev/net/tun so NDMS creates the interface record cleanly (F569).
 func (c *Client) Activate(ctx context.Context, spec OpkgTunSpec) error {
 	if spec.NDMSName == "" {
 		spec.NDMSName = fmt.Sprintf("OpkgTun%d", spec.Index)
@@ -153,69 +154,55 @@ func (c *Client) Activate(ctx context.Context, spec OpkgTunSpec) error {
 		spec.Tag = "QUICTT"
 	}
 
-	// Step 1: set description tag, security-level, IP address, and TCP MSS clamping.
+	// Step 1: ensure OpkgTunX exists in NDMS running-config.
+	exists := false
+	if ifaces, err := c.fetchInterfaces(ctx); err == nil {
+		if _, ok := ifaces[spec.NDMSName]; ok {
+			exists = true
+		}
+	}
+	if !exists {
+		if err := c.postRCI(ctx, map[string]any{
+			"interface": map[string]any{
+				spec.NDMSName: map[string]any{},
+			},
+		}); err != nil {
+			// Ignore "already exists" if a non-empty interface wasn't returned by show/interface.
+			if !strings.Contains(strings.ToLower(err.Error()), "already") {
+				return fmt.Errorf("create %s: %w", spec.NDMSName, err)
+			}
+		}
+	}
+
+	// Step 2: configure description tag, private security-level, IPv4 address, MTU, TCP MSS clamping, and UP.
+	ipCfg := map[string]any{
+		"address": map[string]any{
+			"address": spec.Address,
+			"mask":    spec.Mask,
+		},
+		"tcp": map[string]any{
+			"adjust-mss": map[string]any{
+				"pmtu": true,
+			},
+		},
+	}
+	if spec.MTU > 0 {
+		ipCfg["mtu"] = spec.MTU
+	}
 	if err := c.postRCI(ctx, map[string]any{
 		"interface": map[string]any{
-			"name":           spec.NDMSName,
-			"description":    spec.Tag,
-			"security-level": "private",
-			"ip": map[string]any{
-				"address": map[string]any{
-					"address": spec.Address,
-					"mask":    spec.Mask,
-				},
-				"tcp": map[string]any{
-					"adjust-mss": map[string]any{
-						"pmtu": true,
-					},
-				},
+			spec.NDMSName: map[string]any{
+				"description":    spec.Tag,
+				"security-level": map[string]any{"private": true},
+				"ip":             ipCfg,
+				"up":             true,
 			},
 		},
 	}); err != nil {
 		return fmt.Errorf("configure %s: %w", spec.NDMSName, err)
 	}
 
-	// Step 2: bring interface UP before binding firewall permit-all ACL.
-	if err := c.postRCI(ctx, map[string]any{
-		"interface": map[string]any{
-			"name": spec.NDMSName,
-			"up":   true,
-		},
-	}); err != nil {
-		return fmt.Errorf("up %s: %w", spec.NDMSName, err)
-	}
-
-	// Step 3: ensure permit-all ACL exists and bind it to OpkgTunX after up.
-	if err := c.postRCI(ctx, map[string]any{
-		"access-list": map[string]any{
-			"name": permitACLName,
-			"permit": map[string]any{
-				"protocol": "ip",
-				"source":   map[string]any{"any": true},
-				"destination": map[string]any{
-					"any": true,
-				},
-			},
-		},
-	}); err != nil {
-		return fmt.Errorf("create permit-all ACL: %w", err)
-	}
-
-	if err := c.postRCI(ctx, map[string]any{
-		"interface": map[string]any{
-			"name": spec.NDMSName,
-			"ip": map[string]any{
-				"access-group": map[string]any{
-					"acl":       permitACLName,
-					"direction": "in",
-				},
-			},
-		},
-	}); err != nil {
-		return fmt.Errorf("bind permit-all ACL on %s: %w", spec.NDMSName, err)
-	}
-
-	// Step 4: persist configuration in NDMS flash.
+	// Step 3: persist configuration in NDMS flash.
 	if err := c.postRCI(ctx, map[string]any{
 		"system": map[string]any{
 			"configuration": map[string]any{
@@ -232,8 +219,9 @@ func (c *Client) Activate(ctx context.Context, spec OpkgTunSpec) error {
 func (c *Client) UpdateTag(ctx context.Context, ndmsName, newTag string) error {
 	if err := c.postRCI(ctx, map[string]any{
 		"interface": map[string]any{
-			"name":        ndmsName,
-			"description": strings.TrimSpace(newTag),
+			ndmsName: map[string]any{
+				"description": strings.TrimSpace(newTag),
+			},
 		},
 	}); err != nil {
 		return err
@@ -263,11 +251,52 @@ func (c *Client) postRCI(ctx context.Context, payload any) error {
 	}
 	defer resp.Body.Close()
 
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("ndms: RCI POST returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
+	if readErr != nil {
+		return fmt.Errorf("ndms: read RCI response: %w", readErr)
+	}
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) > 0 {
+		var parsed any
+		if err := json.Unmarshal(trimmed, &parsed); err == nil {
+			if rciErr := findRCIError(parsed); rciErr != "" {
+				return fmt.Errorf("ndms: RCI error: %s", rciErr)
+			}
+		}
+	}
 	return nil
+}
+
+// findRCIError recursively inspects a parsed NDMS RCI JSON response for status="error"
+// entries (NDMS frequently returns HTTP 200 OK even when a command fails).
+func findRCIError(v any) string {
+	switch val := v.(type) {
+	case map[string]any:
+		if st, ok := val["status"].(string); ok && strings.EqualFold(st, "error") {
+			if msg, ok := val["message"].(string); ok && strings.TrimSpace(msg) != "" {
+				if ident, ok := val["ident"].(string); ok && ident != "" {
+					return fmt.Sprintf("%s (%s)", msg, ident)
+				}
+				return msg
+			}
+			return "command failed"
+		}
+		for _, child := range val {
+			if errMsg := findRCIError(child); errMsg != "" {
+				return errMsg
+			}
+		}
+	case []any:
+		for _, item := range val {
+			if errMsg := findRCIError(item); errMsg != "" {
+				return errMsg
+			}
+		}
+	}
+	return ""
 }
 
 func (c *Client) httpClient() *http.Client {

@@ -138,10 +138,22 @@ func main() {
 		if rciErr == nil {
 			spec.Address = cfg.ServerIP
 			spec.Mask = cfg.SubnetMask
+			spec.MTU = cfg.MTU
 			rciSpec = &spec
 			tunCfg.Name = spec.KernelName
 			tunCfg.ManagedByNDMS = true
 			log.Printf("[NDMS] allocated %s (%s) with tag %q", spec.NDMSName, spec.KernelName, spec.Tag)
+
+			// Activate OpkgTunX in NDMS BEFORE opening /dev/net/tun so NDMS creates the record
+			// cleanly while the kernel device does not yet exist (F569).
+			actCtx, actCancel := context.WithTimeout(context.Background(), 8*time.Second)
+			actErr := rciClient.Activate(actCtx, *rciSpec)
+			actCancel()
+			if actErr != nil {
+				log.Printf("[NDMS] activate %s warning: %v", rciSpec.NDMSName, actErr)
+			} else {
+				log.Printf("[NDMS] %s active with tag %q", rciSpec.NDMSName, rciSpec.Tag)
+			}
 		} else if errors.Is(rciErr, ndms.ErrNotNDMS) {
 			log.Printf("[NDMS] RCI unavailable — running in standard Linux TUN mode (%s)", tunCfg.Name)
 		} else {
@@ -157,17 +169,6 @@ func main() {
 		tunDev, err = tun.Open(tunCfg)
 		if err != nil {
 			log.Fatalf("[TUN] %v", err)
-		}
-	}
-
-	if rciSpec != nil && rciClient != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		actErr := rciClient.Activate(ctx, *rciSpec)
-		cancel()
-		if actErr != nil {
-			log.Printf("[NDMS] activate %s warning: %v", rciSpec.NDMSName, actErr)
-		} else {
-			log.Printf("[NDMS] %s active with tag %q", rciSpec.NDMSName, rciSpec.Tag)
 		}
 	}
 	if !*memoryTUN {

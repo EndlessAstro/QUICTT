@@ -56,8 +56,14 @@ class TurnProviderImpl(
         val authority = settings.externalTurnAuthority.trim()
         if (authority.isNotEmpty()) {
             val uri = Uri.parse("content://$authority/credentials")
+            val extras = Bundle().apply {
+                val dns = settings.resolvedBootstrapDnsIp()
+                if (dns.isNotEmpty()) {
+                    putString("bootstrap_dns", dns)
+                }
+            }
             runCatching {
-                val res: Bundle? = context.contentResolver.call(uri, "get_credentials", null, null)
+                val res: Bundle? = context.contentResolver.call(uri, "get_credentials", null, extras)
                 val credsJson = res?.getString("credentials_json")
                 if (!credsJson.isNullOrBlank()) {
                     return normalizeAnyJsonOrUri(credsJson)

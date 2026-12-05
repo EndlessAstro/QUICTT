@@ -56,6 +56,7 @@ fun SettingsTab(
         turnTransport: String,
         rtpPayloadType: Int,
         turnStreams: Int,
+        bootstrapDnsPreset: String,
         dnsPreset: String,
         wifiAutoPause: Boolean,
         trustedSsids: String
@@ -78,6 +79,7 @@ fun SettingsTab(
     var turnTransport by remember { mutableStateOf(settings.turnTransport) }
     var rtpPayloadType by remember { mutableIntStateOf(settings.rtpPayloadType) }
     var turnStreams by remember { mutableFloatStateOf(settings.turnStreams.toFloat()) }
+    var bootstrapDnsPreset by remember { mutableStateOf(settings.bootstrapDnsPreset) }
     var dnsPreset by remember { mutableStateOf(settings.dnsPreset) }
     var wifiPause by remember { mutableStateOf(settings.wifiAutoPauseEnabled) }
     var ssids by remember { mutableStateOf(settings.trustedSsids) }
@@ -90,6 +92,7 @@ fun SettingsTab(
         turnTransport = settings.turnTransport
         rtpPayloadType = settings.rtpPayloadType
         turnStreams = settings.turnStreams.toFloat()
+        bootstrapDnsPreset = settings.bootstrapDnsPreset
         dnsPreset = settings.dnsPreset
         wifiPause = settings.wifiAutoPauseEnabled
         ssids = settings.trustedSsids
@@ -257,6 +260,30 @@ fun SettingsTab(
                         steps = 10
                     )
 
+                    Text("DNS до подключения (для белых списков)", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "Используется до старта VPN для резолва домена роутера/VPS и TURN-серверов.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "system" to "Системный",
+                            "yandex" to "Яндекс DNS 77.88.8.8",
+                            "cloudflare" to "Cloudflare 1.1.1.1",
+                            "google" to "Google 8.8.8.8"
+                        ).forEach { (id, label) ->
+                            FilterChip(
+                                selected = bootstrapDnsPreset == id,
+                                onClick = { bootstrapDnsPreset = id },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+
                     Text("DNS-сервер в туннеле", style = MaterialTheme.typography.labelMedium)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -303,6 +330,7 @@ fun SettingsTab(
                                     turnTransport,
                                     rtpPayloadType,
                                     turnStreams.roundToInt(),
+                                    bootstrapDnsPreset,
                                     dnsPreset,
                                     wifiPause,
                                     ssids
@@ -343,6 +371,7 @@ fun SettingsTab(
                                 turnTransport,
                                 rtpPayloadType,
                                 turnStreams.roundToInt(),
+                                bootstrapDnsPreset,
                                 dnsPreset,
                                 it,
                                 ssids

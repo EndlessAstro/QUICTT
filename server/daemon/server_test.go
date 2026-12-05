@@ -102,7 +102,7 @@ func TestServerDaemonAuthDeniedAndOK(t *testing.T) {
 		t.Fatalf("goodEng Start: %v", err)
 	}
 	assigned := goodEng.AssignedConfig()
-	if assigned.AssignedIP != "10.77.0.2" || assigned.MTU != 1280 || len(assigned.DNSServers) == 0 || assigned.DNSServers[0] != "10.77.0.1" {
+	if assigned.AssignedIP != "10.77.0.2" || assigned.MTU != 1280 || len(assigned.DNSServers) == 0 || assigned.DNSServers[0] != "1.1.1.1" {
 		t.Fatalf("unexpected assigned config: %+v", assigned)
 	}
 
