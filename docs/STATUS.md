@@ -1,7 +1,7 @@
 # Статус проекта QUICTT
 
-**Статус:** Phase 6 реализована, релиз [`v0.3.0`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.0) опубликован (осталась боевая проверка VK на устройстве пользователя)
-**Последний этап:** Этап 6.1–6.7 (`core/turnvk` + мульти-хеши, мульти-креды, Android VK WebView, SRTP, WebUI/QR, документация, релиз)
+**Статус:** Phase 6 + 6.1 реализованы, релиз [`v0.3.1`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.1) опубликован (осталась боевая проверка VK на устройстве пользователя)
+**Последний этап:** Этап 6.1 (VK Teams анонимный гость, серверная генерация VK-хеша, исправления Android/WebUI), релиз `v0.3.1`
 
 ---
 
@@ -17,7 +17,7 @@
 | **Этап 5.1** | Облачная сборка `.ipk`, Android `.apk` и Release CI | **ГОТОВО** | Создан сборщик Entware `.ipk` (`scripts/entware/build-ipk.sh`), CI `Build Android Client` (`.aar` + Gradle тесты + `.apk`) и теговый `release.yml`. |
 | **Этап 5.2** | Боевая обкатка на роутере (Entware) и телефоне | Ожидает пользователя | Установка `.ipk` / `install.sh` на роутер и проверка на мобильном устройстве. |
 | **Этап 6** | Нативная интеграция VK Calls TURN (обход белых списков) | **ГОТОВО (код), ждёт боевой проверки** | `core/turnvk` (hash/token flow, несколько звонков с ротацией и cooldown, мульти-креды на пул, gate/flood), SRTP-маскировка (32-битные сборки исправлены), Android WebView-логин + `EncryptedSharedPreferences`, `vk` в `quictt://`/QR, CLI `-vk-link` (повторяемый), документация и CHANGELOG `0.3.0`. |
-| **Этап 6.1** | VK Teams (анонимный гость) + исправления Android/WebUI | **ГОТОВО (код), ждёт CI и проверки** | `core/turnvk/teams.go` (гость VK Teams → свой звонок → TURN-учётки, без аккаунта/токена/хеша), маркер `vkteams`, серверный `POST /api/vk/teams/call` и кнопка генерации хеша в Web UI, исправлен импорт `vk` из QR в настройки, добавлена кнопка «Сохранить VK-настройки», логин VK вынесен в `VkLoginActivity`. |
+| **Этап 6.1** | VK Teams (анонимный гость) + исправления Android/WebUI | **ГОТОВО, релиз `v0.3.1`** | `core/turnvk/teams.go` (гость VK Teams → свой звонок → TURN-учётки, без аккаунта/токена/хеша), маркер `vkteams`, серверный `POST /api/vk/teams/call` и кнопка генерации хеша в Web UI, исправлен импорт `vk` из QR в настройки, добавлена кнопка «Сохранить VK-настройки», логин VK вынесен в `VkLoginActivity`. CI (Go race, Android APK + Kotlin-тесты, Entware) зелёный. |
 
 ---
 
@@ -56,6 +56,6 @@
 
 ## CI и релиз
 
-- GitHub Actions на коммите `b24361f` (ветка `main`): **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests** (включая `go test -race` и кросс-компиляцию), **Build Entware packages**, **Build Android Client** — все зелёные.
-- Релиз [`v0.3.0`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.0) опубликован: подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh` и `SHA256SUMS.txt`.
-- Осталось: боевая проверка VK Calls TURN (`hash` с несколькими звонками и `token`) на аккаунте/сети пользователя.
+- GitHub Actions на `v0.3.1`: **Release** (Verify Go Test Suite + Build Entware + Build Android APK), **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests**, **Build Entware packages**, **Build Android Client** — все зелёные; Kotlin unit-тесты и APK собраны.
+- Релиз [`v0.3.1`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.1) опубликован: подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh` и `SHA256SUMS.txt`.
+- Осталось: боевая проверка на устройстве пользователя — VK Teams, `hash` (несколько звонков), `token`, импорт QR с VK-хешами и кнопка генерации хеша в Web UI.
