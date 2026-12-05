@@ -32,7 +32,7 @@ trap restore_gomod EXIT
         -target=android \
         -androidapi 26 \
         -javapkg=com.endlessastro.quictt.core \
-        -ldflags="-s -w" \
+        -ldflags="-s -w -checklinkname=0" \
         -o "$OUT_AAR" \
         ./core/mobile
 )
