@@ -60,6 +60,6 @@
 
 ## CI и релиз
 
-- GitHub Actions на `v0.3.4`: **Release** (Verify Go Test Suite + Build Entware + Build Android APK), **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests**, **Build Entware packages**, **Build Android Client** — проверяются в этом релизе; Kotlin unit-тесты и APK собираются там же.
-- Релиз [`v0.3.4`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.4): подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh` и `SHA256SUMS.txt`.
+- GitHub Actions на `v0.3.4`: **Release** (Verify Go Test Suite + Build Entware + Build Android APK), **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests**, **Build Entware packages**, **Build Android Client** — все зелёные; Kotlin unit-тесты и APK собраны.
+- Релиз [`v0.3.4`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.4) опубликован: подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh` и `SHA256SUMS.txt`.
 - Осталось: боевая проверка на устройстве пользователя — автопереход с хешей на VK Teams, чистый режим VK Teams, `token`, импорт QR; отдельно — доступность UDP-порта сервера из интернета (по логам TURN-аллокация проходит, сервер не отвечает).
