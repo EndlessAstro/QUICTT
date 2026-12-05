@@ -2,6 +2,7 @@ package turnvk
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -154,6 +155,46 @@ func TestTeamsErrorDoesNotLeakSecrets(t *testing.T) {
 	}
 	if !isTeamsRateLimit(err) {
 		t.Fatalf("rate limit was not classified: %v", err)
+	}
+}
+
+func TestHashModeFallsBackToTeamsWhenAnonymousDisabled(t *testing.T) {
+	f := &teamsFixture{}
+	p, err := New(Config{
+		CallLink: "abc123def",
+		Now:      func() time.Time { return time.Unix(1700000000, 0) },
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	p.teamsPost = f.post
+	p.markAnonymousDisabled()
+
+	creds, err := p.GetCredentialsForStream(t.Context(), 1)
+	if err != nil {
+		t.Fatalf("fallback: %v", err)
+	}
+	if creds.Username == "" || len(creds.URLs) == 0 {
+		t.Fatalf("empty credentials: %+v", creds)
+	}
+	if f.calls != 1 {
+		t.Fatalf("expected one VK Teams call, got %d", f.calls)
+	}
+	if len(f.paths) == 0 || !strings.Contains(f.paths[0], "/rapi/auth/guest") {
+		t.Fatalf("hash flow was not skipped: %v", f.paths)
+	}
+}
+
+func TestAnonymousDisabledDetection(t *testing.T) {
+	if !isAnonymousCallsDisabled(&APIError{Method: "/method/messages.getCallPreview", Code: 960, Message: "Call requires auth: anonymous calls are disabled"}) {
+		t.Fatal("typed error 960 was not detected")
+	}
+	wrapped := fmt.Errorf("turnvk: VK-ссылка #1: %w", &APIError{Method: "x", Code: 960})
+	if !isAnonymousCallsDisabled(wrapped) {
+		t.Fatal("wrapped error 960 was not detected")
+	}
+	if isAnonymousCallsDisabled(errors.New("some other failure")) {
+		t.Fatal("unrelated error must not trigger the fallback")
 	}
 }
 

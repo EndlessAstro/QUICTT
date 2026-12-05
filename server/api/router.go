@@ -421,29 +421,37 @@ func (s *Server) handleClientURI(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleVKTeamsCall mints a fresh anonymous VK Teams call and returns only its
-// join hash, so the Web UI can provision a QR code without asking the user to
-// create a call manually. TURN credentials stay on the server and are discarded.
+// handleVKTeamsCall provisions the anonymous VK Teams flow for a QR code.
+//
+// VK disabled anonymous call previews/joins ("error 960"), so a raw call hash
+// can no longer be used by the client. The marker "vkteams" makes the client
+// mint its own call and credentials at connect time. With ?mint=1 the handler
+// additionally creates a call and returns its join link for diagnostics; TURN
+// credentials are never returned or stored.
 func (s *Server) handleVKTeamsCall(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-
-	call, err := turnvk.MintTeamsCall(ctx, turnvk.TeamsOptions{})
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
+	resp := map[string]any{
+		"vk":       turnvk.VKTeamsMarker,
+		"mode":     "teams",
+		"provider": "vk_teams",
 	}
-	hash, err := turnvk.NormalizeCallLink(call.JoinLink)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "VK Teams вернул некорректную ссылку на звонок")
-		return
+	if r.URL.Query().Get("mint") == "1" {
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		call, err := turnvk.MintTeamsCall(ctx, turnvk.TeamsOptions{})
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		hash, err := turnvk.NormalizeCallLink(call.JoinLink)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "VK Teams вернул некорректную ссылку на звонок")
+			return
+		}
+		log.Printf("[API] minted VK Teams call for QR provisioning")
+		resp["join_link"] = hash
+		resp["expires_at"] = call.ExpiresAt.Unix()
 	}
-	log.Printf("[API] minted VK Teams call for QR provisioning")
-	writeJSON(w, http.StatusOK, map[string]any{
-		"join_link":  hash,
-		"expires_at": call.ExpiresAt.Unix(),
-		"provider":   "vk_teams",
-	})
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleGetNetwork(w http.ResponseWriter, r *http.Request) {

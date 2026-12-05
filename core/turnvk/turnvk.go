@@ -171,6 +171,13 @@ type Provider struct {
 	teamsLockedUntil time.Time
 	teamsRecent      []time.Time
 	teamsCache       map[int]teamsCacheEntry
+
+	// VK disabled anonymous call previews/joins ("error 960: anonymous calls
+	// are disabled"), which kills hash mode. When that is detected the provider
+	// falls back to the self-minting VK Teams flow and skips dead hash links
+	// for a while.
+	anonMu           sync.Mutex
+	anonDisabledTill time.Time
 }
 
 type hashHealth struct {
@@ -222,9 +229,11 @@ func New(cfg Config) (*Provider, error) {
 	if p.now == nil {
 		p.now = time.Now
 	}
+	// The VK Teams client is always initialized: it is the automatic fallback
+	// when VK refuses anonymous joins in hash mode.
+	p.teamsPost = newTeamsPostClient(cfg.UserAgent, cfg.HTTPClient)
 	if teams {
 		p.teams = true
-		p.teamsPost = newTeamsPostClient(cfg.UserAgent, cfg.HTTPClient)
 	} else if cfg.AccessToken == "" {
 		hashes, err := collectCallHashes(cfg)
 		if err != nil {
@@ -298,6 +307,11 @@ func (p *Provider) GetCredentialsForStream(ctx context.Context, streamID int) (t
 	if p.cfg.AccessToken != "" {
 		return p.tokenFlow(ctx)
 	}
+	// Hash mode is dead while VK rejects anonymous call previews. Skip the dead
+	// links and mint credentials through VK Teams instead.
+	if p.anonymousDisabled() {
+		return p.teamsFlow(ctx, streamID)
+	}
 	indexes := p.orderedHashIndexes(streamID)
 	if len(indexes) == 0 {
 		return transport.TurnCredentials{}, errors.New("turnvk: не задан хеш звонка VK")
@@ -317,6 +331,12 @@ func (p *Provider) GetCredentialsForStream(ctx context.Context, streamID int) (t
 			// the cooldown budget and can escalate the restriction.
 			return transport.TurnCredentials{}, fmt.Errorf("turnvk: VK flood-control, повторите позже: %w", err)
 		}
+		if isAnonymousCallsDisabled(err) {
+			// VK disabled anonymous call previews: hashes can never work until
+			// VK changes its mind, but VK Teams self-minting still does.
+			p.markAnonymousDisabled()
+			return p.teamsFlow(ctx, streamID)
+		}
 		p.noteHashFailure(idx, err)
 		errs = append(errs, fmt.Errorf("turnvk: VK-ссылка #%d: %w", idx+1, err))
 	}
@@ -324,6 +344,37 @@ func (p *Provider) GetCredentialsForStream(ctx context.Context, streamID int) (t
 		return transport.TurnCredentials{}, errs[0]
 	}
 	return transport.TurnCredentials{}, fmt.Errorf("turnvk: ни одна из %d VK-ссылок не выдала TURN-учётки: %w", len(errs), errors.Join(errs...))
+}
+
+// anonymousDisabled reports whether hash mode is known to be rejected by VK.
+func (p *Provider) anonymousDisabled() bool {
+	p.anonMu.Lock()
+	defer p.anonMu.Unlock()
+	return p.anonDisabledTill.After(p.now())
+}
+
+// markAnonymousDisabled remembers that VK rejects anonymous call joins. A
+// moderate cooldown avoids hammering dead endpoints while still allowing a
+// retry if VK re-enables the feature.
+func (p *Provider) markAnonymousDisabled() {
+	p.anonMu.Lock()
+	p.anonDisabledTill = p.now().Add(30 * time.Minute)
+	p.anonMu.Unlock()
+}
+
+// isAnonymousCallsDisabled detects VK error 960 "Call requires auth: anonymous
+// calls are disabled", both as a typed APIError and as wrapped text.
+func isAnonymousCallsDisabled(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.Code == 960 {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "anonymous calls are disabled") ||
+		(strings.Contains(msg, "error 960") && strings.Contains(msg, "call requires auth"))
 }
 
 // orderedHashIndexes rotates the configured calls by stream ID and puts

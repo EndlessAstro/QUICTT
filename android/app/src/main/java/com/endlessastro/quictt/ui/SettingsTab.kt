@@ -365,7 +365,7 @@ fun SettingsTab(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                "Если VK потребует капчу, она не решается автоматически — переключитесь на режим «Токен VK».",
+                                "VK отключил анонимные звонки (error 960). Если ссылки перестали работать, приложение автоматически переключится на VK Teams — отдельные действия не нужны.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.tertiary
                             )

@@ -57,8 +57,8 @@
     error = '';
     try {
       const res = await apiPost('/api/vk/teams/call', {});
-      const link = (res.join_link || '').trim();
-      if (!link) throw new Error('Сервер не вернул ссылку на звонок');
+      const link = (res.vk || res.join_link || '').trim();
+      if (!link) throw new Error('Сервер не вернул VK-режим');
       vkOverride = vkOverride.trim() ? `${vkOverride.trim()}\n${link}` : link;
       await refreshURI();
     } catch (e) {
@@ -126,9 +126,9 @@
           class="btn btn-sm"
           disabled={generatingVk}
           on:click={generateVkHash}
-          title="Сервер зарегистрирует гостя VK Teams, создаст звонок и подставит его хеш"
+          title="VK отключил анонимные звонки, поэтому сервер подставит режим VK Teams: клиент сам создаст звонок и получит TURN-учётки"
         >
-          {generatingVk ? 'Генерация...' : 'Сгенерировать VK-хеш (VK Teams)'}
+          {generatingVk ? 'Генерация...' : 'Включить VK Teams (авто)'}
         </button>
       </div>
     </div>
