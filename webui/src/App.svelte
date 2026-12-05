@@ -96,9 +96,10 @@
 
   async function refreshClientsAndStatus() {
     try {
-      const [st, cl] = await Promise.all([apiGet('/api/status'), apiGet('/api/clients')]);
+      const [st, cl, nw] = await Promise.all([apiGet('/api/status'), apiGet('/api/clients'), apiGet('/api/network')]);
       status = st;
       clients = cl.clients || [];
+      network = nw;
     } catch (e) {
       error = e.message;
     }

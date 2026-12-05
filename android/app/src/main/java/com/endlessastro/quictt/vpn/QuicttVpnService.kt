@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.graphics.drawable.Icon
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -197,20 +198,28 @@ class QuicttVpnService : VpnService() {
             .addAddress(auth.assignedIp, auth.prefixLen.coerceIn(8, 32))
             .addRoute("0.0.0.0", 0)
 
+        var addedDns = 0
         for (dns in auth.dnsServers) {
             val addr = runCatching { Inet4Address.getByName(dns) }.getOrNull()
             if (addr != null) {
                 builder.addDnsServer(dns)
+                addedDns++
             }
         }
+        if (addedDns == 0) {
+            builder.addDnsServer("1.1.1.1")
+        }
+
+        // Always exclude our own app so QUIC/TURN/DNS sockets never loop into TUN.
+        runCatching { builder.addDisallowedApplication(packageName) }
 
         val settings = repo.settings.value
         if (settings.splitTunnelEnabled && settings.excludedPackages.isNotEmpty()) {
             for (pkg in settings.excludedPackages) {
-                runCatching { builder.addDisallowedApplication(pkg) }
+                if (pkg != packageName) {
+                    runCatching { builder.addDisallowedApplication(pkg) }
+                }
             }
-        } else {
-            runCatching { builder.addDisallowedApplication(packageName) }
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -436,7 +445,13 @@ class QuicttVpnService : VpnService() {
             .setSmallIcon(R.drawable.ic_qs_tile)
             .setOngoing(true)
             .setContentIntent(openIntent)
-            .addAction(Notification.Action.Builder(null, "Отключить", stopIntent).build())
+            .addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(this, R.drawable.ic_qs_tile),
+                    "Отключить",
+                    stopIntent
+                ).build()
+            )
             .build()
     }
 

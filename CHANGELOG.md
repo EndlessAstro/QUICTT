@@ -2,24 +2,20 @@
 
 Все значимые изменения в проекте QUICTT фиксируются в этом файле в формате [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-05
 
 ### Added
-- **Ядро и Автопилот (Этап 4.3):**
-  - Внешнее stateless эхо-зондирование прямого пути `0x04` / `0x05` в `DualConn` и `obfs.ProbeDirectPath` (без нарушения активных TURN-потоков и таблицы пиров).
-  - Доработанный `ModeManager` с `AutopilotConfig` (гистерезис отключения/возврата, cooldown переключений, фильтрация отсутствия физической сети и немедленный сброс задержки при смене сети).
-  - Защита сокетов `SocketProtector` (`VpnService.protect`) и защищённый DNS-резолвинг в `core/transport/net_protect.go`.
-- **Android-клиент (Этап 4.1–4.2):**
-  - Мост `core/mobile/` для `gomobile bind` (`unix.Dup` владение FD, `AttachTun`, `AttachPacketSink`, `TurnProvider`, `ProbeDirect`).
-  - Нативное приложение на Kotlin + Jetpack Compose Material 3: `QuicttVpnService`, `QuicttTileService`, 5 вкладок UI, QR-импорт (`ZXing`), split tunneling по пакетам, автопауза на доверенных Wi-Fi SSID и модульные policy-компоненты с JUnit-тестами.
-- **Сборка пакетов и CI/CD (Этап 5.1):**
-  - Генератор Entware-пакетов `scripts/entware/build-ipk.sh` (`aarch64-3.10`, `mipsel-3.4`, `armv7-3.2`, `x64-3.2`).
-  - Workflow `Build Android Client` (`build-android.yml`) и автоматическая публикация релизов по тегам `v*` (`release.yml`).
+- **Автоопределение внешнего адреса роутера (`server/ndms`, `server/api`, Web UI):** автоматическое определение публичного IPv4 или DDNS-домена из RCI (`/show/interface`, `/show/sc/ip/http`) и fallback через HTTPS IP-echo эндпоинты, кнопка автоопределения в Web UI (`POST /api/network/detect`) и автоинициализация при первом старте сервера.
+- **QR-сканер реального времени в Android (`android/`):** интеграция CameraX (`PreviewView` + `ImageAnalysis` + `ZXing`) для мгновенного распознавания QR-кодов профилей `quictt://` камерой с подсветкой и резервным выбором из галереи.
+- **Гибкое подключение TURN-провайдеров на Android (`TurnProviderImpl`):** поддержка прямых `turn://` / `turn:host:port?transport=udp` URI (RFC 7065), произвольного HTTP/HTTPS JSON-эндпоинта (включая стандарт WebRTC `iceServers` с опциональным Bearer-токеном), внешнего `ContentProvider` и кнопки живой проверки провайдера в Настройках.
 
 ### Fixed
-- Уточнена документация и интерфейс Web UI: установка на роутеры позиционируется исключительно под среду Entware (`/opt`), исправлена опечатка флага `-ndms-tag` -> `-tag` в `README.md`.
+- **Сетевой стек Entware / роутера (`netfilter-hook.sh`, `cmd/quictt-server`):** открытие входного WAN UDP-порта `56000` в `INPUT`, приоритетная вставка `MASQUERADE` (`-I POSTROUTING 1`), разрешение входящего трафика/форвардинга на `opkgtun+`/`quictt+`, перенаправление DNS 53, принудительное применение netfilter-хука сразу после инициализации `OpkgTun` в RCI и добавление `1.1.1.1` резервным DNS-сервером клиентов.
+- **Копирование ссылок в HTTP Web UI:** добавлен надёжный кросс-браузерный fallback (`execCommand('copy')`) к `navigator.clipboard`, работающий по обычному `http://<router>:2223` в локальной сети.
+- **Единый профиль на 1 ключ:** удалена привязка режима транспорта при создании/просмотре профилей в Web UI и дедупликация по `(host, port, token)` на Android — режим (`Прямой` / `TURN` / `Автопилот`) выбирается только на клиенте и не перетирается сменой профиля.
+- **TURN-клиент (`core/transport`) и Android VPN (`QuicttVpnService`):** нормализация RFC 7065 `turn:` URI и IPv4 `peerAddr` в `CreatePermission`, постоянное исключение собственного пакета в `VpnService` даже при включённом split tunneling, исправлена вложенная прокрутка на вкладке настроек и переполнение вёрстки.
 
-## [0.1.0-alpha] - 2026-12-05
+## [0.1.0] - 2026-12-05
 
 ### Added
-- **Этап 0–3:** Go-ядро (`obfs`, `protocol`, `liveness`, `transport`, `ClientEngine`), серверный демон (`config`, `ndms` RCI `OpkgTun`, pure-Go `tun`, `daemon`, CLI), скрипты Entware (`install.sh`, `S99quictt`, netfilter-хук), встроенный Web UI на Svelte + Vite (`//go:embed`) на порту `2223` с REST/WebSocket API и базовые GitHub Actions workflows.
+- Базовая реализация Go-ядра (`core/`, `0x04`/`0x05` эхо-пробы, Автопилот), Entware `.ipk` пакетов, встроенного Web UI на Svelte + Vite (порт `2223`), моста `core/mobile/` и Android-приложения.

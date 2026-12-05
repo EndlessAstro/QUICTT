@@ -127,7 +127,7 @@ func (s *Store) applyDefaults() error {
 		s.cfg.MTU = protocol.DefaultMTU
 	}
 	if len(s.cfg.DNS) == 0 {
-		s.cfg.DNS = []string{s.cfg.ServerIP}
+		s.cfg.DNS = []string{s.cfg.ServerIP, "1.1.1.1"}
 	}
 	if s.cfg.InterfaceTag == "" {
 		s.cfg.InterfaceTag = DefaultInterfaceTag

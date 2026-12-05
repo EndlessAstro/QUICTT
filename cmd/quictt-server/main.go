@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -69,6 +70,22 @@ func main() {
 		}
 	}
 
+	var rciClient *ndms.Client
+	if !*noNDMS && !*noRCI {
+		rciClient = ndms.NewClient(*rciURL)
+	}
+	if curCfg := store.Config(); curCfg.PublicHost == "" || curCfg.PublicHost == "203.0.113.10" {
+		if !*memoryTUN {
+			detCtx, detCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if detected, detErr := ndms.DetectPublicHost(detCtx, rciClient, nil); detErr == nil && detected.PublicHost != "" {
+				if err := store.UpdateNetwork(detected.PublicHost, "", 0); err == nil {
+					log.Printf("[NET] auto-detected public host: %s (source=%s)", detected.PublicHost, detected.Source)
+				}
+			}
+			detCancel()
+		}
+	}
+
 	if *addClient != "" {
 		rec, err := store.AddClient(*addClient, 0)
 		if err != nil {
@@ -114,9 +131,7 @@ func main() {
 	}
 
 	var rciSpec *ndms.OpkgTunSpec
-	var rciClient *ndms.Client
-	if !*noNDMS && !*noRCI && !*memoryTUN {
-		rciClient = ndms.NewClient(*rciURL)
+	if !*noNDMS && !*noRCI && !*memoryTUN && rciClient != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		spec, rciErr := rciClient.DetectAndAllocate(ctx, cfg.InterfaceTag, cfg.OpkgTunIndex)
 		cancel()
@@ -155,6 +170,18 @@ func main() {
 			log.Printf("[NDMS] %s active with tag %q", rciSpec.NDMSName, rciSpec.Tag)
 		}
 	}
+	if !*memoryTUN {
+		const hookPath = "/opt/etc/ndm/netfilter.d/100-quictt.sh"
+		if st, statErr := os.Stat(hookPath); statErr == nil && !st.IsDir() {
+			cmd := exec.Command(hookPath)
+			cmd.Env = append(os.Environ(), "type=iptables")
+			if out, hookErr := cmd.CombinedOutput(); hookErr != nil {
+				log.Printf("[NETFILTER] hook warning: %v (%s)", hookErr, strings.TrimSpace(string(out)))
+			} else {
+				log.Printf("[NETFILTER] applied firewall/NAT rules via %s", hookPath)
+			}
+		}
+	}
 
 	srv, err := daemon.NewServer(store, tunDev, Version)
 	if err != nil {
@@ -186,6 +213,9 @@ func main() {
 			TUNName:     tunDev.Name(),
 			NDMSName:    ndmsName,
 			NDMSManaged: ndmsManaged,
+			DetectPublicHost: func(ctx context.Context) (ndms.DetectedHost, error) {
+				return ndms.DetectPublicHost(ctx, rciClient, nil)
+			},
 		})
 		if err != nil {
 			log.Printf("[API] init warning: %v", err)

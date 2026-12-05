@@ -26,6 +26,8 @@ data class AppSettings(
     val selectedMode: String = "direct",
     val autopilotEnabled: Boolean = false,
     val turnUris: String = "",
+    val turnProviderUrl: String = "",
+    val turnProviderToken: String = "",
     val externalTurnAuthority: String = "",
     val splitTunnelEnabled: Boolean = false,
     val excludedPackages: Set<String> = emptySet(),
@@ -33,6 +35,9 @@ data class AppSettings(
     val trustedSsids: String = ""
 ) {
     fun effectiveEngineMode(): String = if (autopilotEnabled) "auto" else selectedMode
+
+    fun hasTurnConfigured(): Boolean =
+        turnUris.isNotBlank() || turnProviderUrl.isNotBlank() || externalTurnAuthority.isNotBlank()
 }
 
 @Serializable

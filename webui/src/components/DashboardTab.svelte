@@ -23,12 +23,12 @@
   <div class="card">
     <div class="stat-label">Сетевой интерфейс</div>
     <div class="stat-value mono">{status ? (status.ndms_name || status.tun_name || '—') : '—'}</div>
-    <div class="stat-sub">
-      Тег: <span class="badge badge-accent mono">{status ? status.interface_tag : 'QUICTT'}</span>
+    <div class="stat-sub" style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">
+      <span>Тег: <span class="badge badge-accent mono">{status ? status.interface_tag : 'QUICTT'}</span></span>
       {#if status && status.ndms_managed}
-        <span class="badge badge-success" style="margin-left:0.3rem;">Entware OpkgTun</span>
+        <span class="badge badge-success">Entware OpkgTun</span>
       {:else}
-        <span class="badge badge-muted" style="margin-left:0.3rem;">Linux TUN</span>
+        <span class="badge badge-muted">Linux TUN</span>
       {/if}
     </div>
   </div>

@@ -16,7 +16,7 @@ import (
 	"github.com/EndlessAstro/QUICTT/core/transport"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 // SocketProtector marks outbound socket file descriptors so Android VpnService
 // excludes them from the active VPN tunnel route.
@@ -92,10 +92,21 @@ func (a turnProviderAdapter) GetCredentials(_ context.Context) (transport.TurnCr
 
 func normalizeTurnAddress(raw string) string {
 	s := strings.TrimSpace(raw)
-	if strings.HasPrefix(strings.ToLower(s), "turns:") && !strings.HasPrefix(strings.ToLower(s), "turns://") {
-		s = strings.TrimPrefix(strings.TrimPrefix(s, "turns:"), "TURNS:")
-	} else if strings.HasPrefix(strings.ToLower(s), "turn:") && !strings.HasPrefix(strings.ToLower(s), "turn://") {
-		s = strings.TrimPrefix(strings.TrimPrefix(s, "turn:"), "TURN:")
+	if idx := strings.IndexByte(s, '?'); idx >= 0 {
+		s = s[:idx]
+	}
+	lu := strings.ToLower(s)
+	if strings.HasPrefix(lu, "turns://") {
+		s = s[len("turns://"):]
+	} else if strings.HasPrefix(lu, "turn://") {
+		s = s[len("turn://"):]
+	} else if strings.HasPrefix(lu, "turns:") {
+		s = s[len("turns:"):]
+	} else if strings.HasPrefix(lu, "turn:") {
+		s = s[len("turn:"):]
+	}
+	if at := strings.LastIndexByte(s, '@'); at >= 0 {
+		s = s[at+1:]
 	}
 	return strings.TrimSpace(s)
 }
@@ -113,37 +124,9 @@ func parseTurnCredentialsString(raw string) (transport.TurnCredentials, error) {
 		if len(jc.URLs) == 0 {
 			return transport.TurnCredentials{}, errors.New("mobile: TURN credentials JSON contains no urls")
 		}
-		// Normalize any turn:// URIs inside urls[] through StandardTurnProvider if formatted as URI.
-		hasURI := false
 		for i, u := range jc.URLs {
-			lu := strings.ToLower(strings.TrimSpace(u))
-			if strings.HasPrefix(lu, "turn://") || strings.HasPrefix(lu, "turns://") {
-				hasURI = true
-				break
-			}
 			jc.URLs[i] = normalizeTurnAddress(u)
 		}
-		if hasURI {
-			stp, err := transport.NewStandardTurnProvider(jc.URLs)
-			if err != nil {
-				return transport.TurnCredentials{}, err
-			}
-			creds, err := stp.GetCredentials(context.Background())
-			if err != nil {
-				return transport.TurnCredentials{}, err
-			}
-			if jc.Username != "" {
-				creds.Username = jc.Username
-			}
-			if jc.Password != "" {
-				creds.Password = jc.Password
-			}
-			if jc.TTLSec > 0 {
-				creds.ExpiresAt = time.Now().Add(time.Duration(jc.TTLSec) * time.Second)
-			}
-			return creds, nil
-		}
-
 		creds := transport.TurnCredentials{
 			URLs:     jc.URLs,
 			Username: jc.Username,

@@ -14,6 +14,7 @@
   let webUIAddr = '0.0.0.0:2223';
 
   let savingNet = false;
+  let detectingHost = false;
   let netError = '';
   let netNotice = '';
 
@@ -32,6 +33,24 @@
     dnsText = (network.dns || ['10.77.0.1']).join(', ');
     listenAddr = network.listen_addr || '0.0.0.0:56000';
     webUIAddr = network.web_ui_addr || '0.0.0.0:2223';
+  }
+
+  async function detectPublicHost() {
+    detectingHost = true;
+    netError = '';
+    netNotice = '';
+    try {
+      const res = await apiPost('/api/network/detect', { apply: true });
+      if (res.public_host) {
+        publicHost = res.public_host;
+        netNotice = `Определён адрес ${res.public_host} (источник: ${res.source}).`;
+      }
+      await onSaved();
+    } catch (e) {
+      netError = e.message;
+    } finally {
+      detectingHost = false;
+    }
   }
 
   async function saveNetwork() {
@@ -112,16 +131,22 @@
     <form on:submit|preventDefault={saveNetwork}>
       <div class="field">
         <label for="net-host">Публичный хост (IP или домен DDNS для quictt://)</label>
-        <input
-          id="net-host"
-          class="input mono"
-          type="text"
-          bind:value={publicHost}
-          placeholder="myrouter.example.org или 203.0.113.10"
-        />
+        <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+          <input
+            id="net-host"
+            class="input mono"
+            style="flex:1;min-width:180px;"
+            type="text"
+            bind:value={publicHost}
+            placeholder="myrouter.example.org или 203.0.113.10"
+          />
+          <button type="button" class="btn" disabled={detectingHost} on:click={detectPublicHost}>
+            {detectingHost ? 'Поиск...' : 'Автоопределение'}
+          </button>
+        </div>
       </div>
 
-      <div class="grid-2" style="grid-template-columns:1fr 1fr;gap:0.7rem;">
+      <div class="grid-2-tight">
         <div class="field">
           <label for="net-tag">Системный тег интерфейса (OpkgTun description)</label>
           <input id="net-tag" class="input mono" type="text" bind:value={interfaceTag} />
@@ -134,10 +159,10 @@
 
       <div class="field">
         <label for="net-dns">DNS-серверы для клиентов (через запятую)</label>
-        <input id="net-dns" class="input mono" type="text" bind:value={dnsText} placeholder="10.77.0.1" />
+        <input id="net-dns" class="input mono" type="text" bind:value={dnsText} placeholder="10.77.0.1, 1.1.1.1" />
       </div>
 
-      <div class="grid-2" style="grid-template-columns:1fr 1fr;gap:0.7rem;">
+      <div class="grid-2-tight">
         <div class="field">
           <label for="net-listen">UDP адрес туннеля</label>
           <input id="net-listen" class="input mono" type="text" bind:value={listenAddr} />

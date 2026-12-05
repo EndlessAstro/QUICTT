@@ -2,6 +2,7 @@ package com.endlessastro.quictt.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +21,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.endlessastro.quictt.vpn.VpnRuntimeSnapshot
+import java.util.Locale
 
 @Composable
 fun DiagnosticsTab(
@@ -27,9 +29,8 @@ fun DiagnosticsTab(
     onProbeDirect: () -> Unit
 ) {
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -87,15 +88,15 @@ fun DiagnosticsTab(
                         Column {
                             Text("Поток #${stream.id}", fontWeight = FontWeight.SemiBold)
                             Text(
-                                "RTT: ${String.format("%.1f", stream.rttMs)} мс · Потерь подряд: ${stream.consecutiveMisses}",
+                                "RTT: ${String.format(Locale.US, "%.1f", stream.rttMs)} мс · Потерь подряд: ${stream.consecutiveMisses}",
                                 fontFamily = FontFamily.Monospace,
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(stream.state.uppercase(), color = stateColor, fontWeight = FontWeight.Bold)
+                            Text(stream.state.uppercase(Locale.US), color = stateColor, fontWeight = FontWeight.Bold)
                             Text(
-                                "score=${String.format("%.0f", stream.score)}",
+                                "score=${String.format(Locale.US, "%.0f", stream.score)}",
                                 fontFamily = FontFamily.Monospace,
                                 style = MaterialTheme.typography.labelSmall
                             )

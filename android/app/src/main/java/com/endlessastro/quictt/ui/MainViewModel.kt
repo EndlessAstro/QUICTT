@@ -10,6 +10,7 @@ import com.endlessastro.quictt.data.AppSettings
 import com.endlessastro.quictt.data.InstalledAppItem
 import com.endlessastro.quictt.data.SavedProfile
 import com.endlessastro.quictt.vpn.QuicttVpnService
+import com.endlessastro.quictt.vpn.TurnProviderImpl
 import com.endlessastro.quictt.vpn.VpnRuntimeBus
 import com.endlessastro.quictt.vpn.VpnRuntimeSnapshot
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    private val _turnTestStatus = MutableStateFlow<String?>(null)
+    val turnTestStatus: StateFlow<String?> = _turnTestStatus.asStateFlow()
+
     init {
         refreshInstalledApps()
     }
@@ -53,7 +57,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun importUri(uri: String) {
         repo.importProfileUri(uri)
             .onSuccess { prof ->
-                _toastMessage.value = "Импортирован профиль «${prof.name}»"
+                _toastMessage.value = "Профиль «${prof.name}» добавлен"
             }
             .onFailure { err ->
                 _toastMessage.value = "Ошибка ссылки: ${err.message}"
@@ -97,6 +101,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveAdvancedSettings(
         turnUris: String,
+        turnProviderUrl: String,
+        turnProviderToken: String,
         externalAuthority: String,
         wifiAutoPause: Boolean,
         trustedSsids: String
@@ -104,12 +110,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repo.updateSettings {
             it.copy(
                 turnUris = turnUris.trim(),
+                turnProviderUrl = turnProviderUrl.trim(),
+                turnProviderToken = turnProviderToken.trim(),
                 externalTurnAuthority = externalAuthority.trim(),
                 wifiAutoPauseEnabled = wifiAutoPause,
                 trustedSsids = trustedSsids.trim()
             )
         }
+        _turnTestStatus.value = null
         _toastMessage.value = "Настройки сохранены"
+    }
+
+    fun testTurnProvider(
+        turnUris: String,
+        turnProviderUrl: String,
+        turnProviderToken: String,
+        externalAuthority: String
+    ) {
+        repo.updateSettings {
+            it.copy(
+                turnUris = turnUris.trim(),
+                turnProviderUrl = turnProviderUrl.trim(),
+                turnProviderToken = turnProviderToken.trim(),
+                externalTurnAuthority = externalAuthority.trim()
+            )
+        }
+        _turnTestStatus.value = "Проверка..."
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            val res = TurnProviderImpl(ctx, repo).testFetchSummary()
+            _turnTestStatus.value = res.fold(
+                onSuccess = { it },
+                onFailure = { "Ошибка: ${it.message ?: "сбой получения"}" }
+            )
+        }
     }
 
     fun connect() {
@@ -119,10 +153,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _toastMessage.value = "Сначала добавьте профиль quictt:// во вкладке «Профили»"
             return
         }
+        val curSettings = repo.settings.value
+        if (curSettings.effectiveEngineMode() == "turn" && !curSettings.hasTurnConfigured()) {
+            _toastMessage.value = "Для режима TURN настройте сервер или провайдер во вкладке «Настройки»"
+            return
+        }
         val intent = Intent(ctx, QuicttVpnService::class.java).apply {
             action = QuicttVpnService.ACTION_CONNECT
             putExtra(QuicttVpnService.EXTRA_URI, prof.uri)
-            putExtra(QuicttVpnService.EXTRA_MODE, repo.settings.value.effectiveEngineMode())
+            putExtra(QuicttVpnService.EXTRA_MODE, curSettings.effectiveEngineMode())
         }
         ContextCompat.startForegroundService(ctx, intent)
     }

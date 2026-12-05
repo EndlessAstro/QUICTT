@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import com.endlessastro.quictt.core.mobile.Mobile
 
 class MainActivity : ComponentActivity() {
@@ -108,6 +109,7 @@ fun QuicttMainScreen(
     val runtime by viewModel.runtime.collectAsState()
     val logs by viewModel.logs.collectAsState()
     val apps by viewModel.installedApps.collectAsState()
+    val turnTestStatus by viewModel.turnTestStatus.collectAsState()
     val toast by viewModel.toastMessage.collectAsState()
 
     var currentTab by remember { mutableIntStateOf(0) }
@@ -136,31 +138,31 @@ fun QuicttMainScreen(
                     selected = currentTab == 0,
                     onClick = { currentTab = 0 },
                     icon = { Icon(Icons.Rounded.VpnKey, contentDescription = null) },
-                    label = { Text("Туннель") }
+                    label = { Text("Туннель", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
                 NavigationBarItem(
                     selected = currentTab == 1,
                     onClick = { currentTab = 1 },
                     icon = { Icon(Icons.Rounded.ListAlt, contentDescription = null) },
-                    label = { Text("Профили") }
+                    label = { Text("Профили", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
                 NavigationBarItem(
                     selected = currentTab == 2,
                     onClick = { currentTab = 2 },
                     icon = { Icon(Icons.Rounded.NetworkCheck, contentDescription = null) },
-                    label = { Text("Каналы") }
+                    label = { Text("Каналы", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
                 NavigationBarItem(
                     selected = currentTab == 3,
                     onClick = { currentTab = 3 },
                     icon = { Icon(Icons.Rounded.Apps, contentDescription = null) },
-                    label = { Text("Обход") }
+                    label = { Text("Обход", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
                 NavigationBarItem(
                     selected = currentTab == 4,
                     onClick = { currentTab = 4 },
                     icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                    label = { Text("Настройки") }
+                    label = { Text("Настройки", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
             }
         }
@@ -178,6 +180,7 @@ fun QuicttMainScreen(
                     onSelectProfile = viewModel::selectProfile,
                     onSelectBaseMode = viewModel::setBaseMode,
                     onToggleAutopilot = viewModel::setAutopilot,
+                    onOpenTurnSettings = { currentTab = 4 },
                     onConnectClick = onRequestConnect,
                     onDisconnectClick = viewModel::disconnect
                 )
@@ -202,7 +205,9 @@ fun QuicttMainScreen(
                 4 -> SettingsTab(
                     settings = settings,
                     logs = logs,
+                    turnTestStatus = turnTestStatus,
                     onSaveSettings = viewModel::saveAdvancedSettings,
+                    onTestTurnProvider = viewModel::testTurnProvider,
                     onClearLogs = viewModel::clearLogs,
                     onMessage = viewModel::showToast
                 )

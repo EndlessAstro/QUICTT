@@ -14,6 +14,7 @@ import (
 	"github.com/EndlessAstro/QUICTT/core/protocol"
 	"github.com/EndlessAstro/QUICTT/server/config"
 	"github.com/EndlessAstro/QUICTT/server/daemon"
+	"github.com/EndlessAstro/QUICTT/server/ndms"
 	"github.com/gorilla/websocket"
 )
 
@@ -69,6 +70,13 @@ func newTestAPIServer(t *testing.T, releaseURL string) (*Server, *config.Store, 
 		NDMSName:        "OpkgTun2",
 		NDMSManaged:     true,
 		ReleaseCheckURL: releaseURL,
+		DetectPublicHost: func(_ context.Context) (ndms.DetectedHost, error) {
+			return ndms.DetectedHost{
+				PublicHost: "203.0.113.55",
+				WANIP:      "203.0.113.55",
+				Source:     "rci",
+			}, nil
+		},
 	})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
@@ -286,6 +294,27 @@ func TestAPINetworkUpdateInvokesNDMSTagUpdater(t *testing.T) {
 	defer ft.mu.Unlock()
 	if ft.lastTag != "QUICTT_CUSTOM" || len(ft.calls) != 1 {
 		t.Fatalf("expected live NDMS tag update call, got calls=%v", ft.calls)
+	}
+
+	// Test POST /api/network/detect applies detected public_host.
+	detReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/network/detect", bytes.NewReader([]byte(`{"apply":true}`)))
+	detReq.Header.Set("Content-Type", "application/json")
+	detResp, err := http.DefaultClient.Do(detReq)
+	if err != nil {
+		t.Fatalf("POST /api/network/detect: %v", err)
+	}
+	var detRes struct {
+		PublicHost string `json:"public_host"`
+		Source     string `json:"source"`
+		Applied    bool   `json:"applied"`
+	}
+	_ = json.NewDecoder(detResp.Body).Decode(&detRes)
+	detResp.Body.Close()
+	if detResp.StatusCode != http.StatusOK || !detRes.Applied || detRes.PublicHost != "203.0.113.55" {
+		t.Fatalf("unexpected detect response: status=%d res=%+v", detResp.StatusCode, detRes)
+	}
+	if store.Config().PublicHost != "203.0.113.55" {
+		t.Fatalf("expected store PublicHost=203.0.113.55, got %s", store.Config().PublicHost)
 	}
 }
 

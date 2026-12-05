@@ -27,6 +27,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -39,10 +40,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.endlessastro.quictt.data.AppSettings
 import com.endlessastro.quictt.data.SavedProfile
 import com.endlessastro.quictt.vpn.VpnRuntimeSnapshot
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,12 +56,14 @@ fun TunnelTab(
     onSelectProfile: (String) -> Unit,
     onSelectBaseMode: (String) -> Unit,
     onToggleAutopilot: (Boolean) -> Unit,
+    onOpenTurnSettings: () -> Unit,
     onConnectClick: () -> Unit,
     onDisconnectClick: () -> Unit
 ) {
     val selected = profiles.firstOrNull { it.id == settings.selectedProfileId } ?: profiles.firstOrNull()
     val state = runtime.stats.state
     val isActive = state == "connected" || state == "connecting" || state == "reconnecting"
+    val needsTurnWarning = (settings.autopilotEnabled || settings.selectedMode == "turn") && !settings.hasTurnConfigured()
 
     var dropdownExpanded by remember { mutableStateOf(false) }
 
@@ -83,7 +88,7 @@ fun TunnelTab(
             ) {
                 val statusLabel = when {
                     runtime.pausedOnTrustedWifi -> "Пауза (домашний Wi-Fi)"
-                    state == "connected" -> "Подключено · ${runtime.stats.activeTransport.uppercase()}"
+                    state == "connected" -> "Подключено · ${runtime.stats.activeTransport.uppercase(Locale.US)}"
                     state == "connecting" -> "Установка QUIC-сессии..."
                     state == "reconnecting" -> "Переключение канала..."
                     state == "error" -> "Ошибка подключения"
@@ -100,19 +105,21 @@ fun TunnelTab(
                     onClick = { if (isActive) onDisconnectClick() else onConnectClick() },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(containerColor = buttonColor),
-                    modifier = Modifier.size(116.dp)
+                    modifier = Modifier.size(112.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PowerSettingsNew,
                         contentDescription = statusLabel,
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(46.dp)
                     )
                 }
 
                 Text(
                     text = statusLabel,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
 
                 if (!runtime.lastError.isNullOrBlank()) {
@@ -146,7 +153,7 @@ fun TunnelTab(
 
                 if (profiles.isEmpty()) {
                     Text(
-                        "Нет сохранённых профилей. Откройте вкладку «Профили» и вставьте ссылку quictt:// или QR-код.",
+                        "Нет сохранённых профилей. Откройте вкладку «Профили» и отсканируйте QR-код или вставьте ссылку quictt://.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -159,6 +166,7 @@ fun TunnelTab(
                             value = selected?.let { "${it.name} (${it.host}:${it.port})" } ?: "",
                             onValueChange = {},
                             readOnly = true,
+                            singleLine = true,
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded) },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -170,7 +178,13 @@ fun TunnelTab(
                         ) {
                             profiles.forEach { prof ->
                                 DropdownMenuItem(
-                                    text = { Text("${prof.name} — ${prof.host}:${prof.port}") },
+                                    text = {
+                                        Text(
+                                            "${prof.name} — ${prof.host}:${prof.port}",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
                                     onClick = {
                                         onSelectProfile(prof.id)
                                         dropdownExpanded = false
@@ -194,17 +208,44 @@ fun TunnelTab(
                     FilterChip(
                         selected = !settings.autopilotEnabled && settings.selectedMode == "direct",
                         onClick = { onSelectBaseMode("direct") },
-                        label = { Text("Прямой QUIC") },
+                        label = { Text("Прямой QUIC", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         enabled = !settings.autopilotEnabled,
                         modifier = Modifier.weight(1f)
                     )
                     FilterChip(
                         selected = !settings.autopilotEnabled && settings.selectedMode == "turn",
                         onClick = { onSelectBaseMode("turn") },
-                        label = { Text("TURN-пул") },
+                        label = { Text("TURN-пул", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         enabled = !settings.autopilotEnabled,
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                if (needsTurnWarning) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "TURN-реле или провайдер ещё не заданы",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AccentAmber,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.size(8.dp))
+                            OutlinedButton(onClick = onOpenTurnSettings) {
+                                Text("Настроить", maxLines = 1)
+                            }
+                        }
+                    }
                 }
 
                 Row(
@@ -237,15 +278,15 @@ fun TunnelTab(
 private fun MetricColumn(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+        Text(value, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
 fun formatHumanBytes(bytes: Long): String {
     if (bytes < 1024L) return "$bytes B"
     val kb = bytes / 1024.0
-    if (kb < 1024.0) return String.format("%.1f KB", kb)
+    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
     val mb = kb / 1024.0
-    if (mb < 1024.0) return String.format("%.1f MB", mb)
-    return String.format("%.2f GB", mb / 1024.0)
+    if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
+    return String.format(Locale.US, "%.2f GB", mb / 1024.0)
 }

@@ -94,6 +94,23 @@ func TestStandardTurnProviderParseURI(t *testing.T) {
 	if len(creds.URLs) != 1 || creds.URLs[0] != "203.0.113.20:3478" {
 		t.Fatalf("unexpected URLs: %+v", creds.URLs)
 	}
+
+	// RFC 7065 single-colon TURN URIs with ?transport=udp query parameters
+	prov2, err := NewStandardTurnProvider([]string{
+		"turn:203.0.113.10:3478?transport=udp",
+		"turns://myuser:mypass@myrouter.example.org?transport=tcp",
+	})
+	if err != nil {
+		t.Fatalf("NewStandardTurnProvider RFC 7065: %v", err)
+	}
+	creds2, err := prov2.GetCredentials(t.Context())
+	if err != nil {
+		t.Fatalf("GetCredentials RFC 7065: %v", err)
+	}
+	if creds2.Username != "myuser" || creds2.Password != "mypass" ||
+		len(creds2.URLs) != 2 || creds2.URLs[0] != "203.0.113.10:3478" || creds2.URLs[1] != "myrouter.example.org:5349" {
+		t.Fatalf("unexpected RFC 7065 creds: %+v", creds2)
+	}
 }
 
 func TestFlowKeyExtractionIPv4AndIPv6(t *testing.T) {

@@ -1,6 +1,6 @@
 <script>
   import { afterUpdate } from 'svelte';
-  import { apiGet, formatTimestamp } from '../lib/api.js';
+  import { apiGet, copyToClipboard } from '../lib/api.js';
 
   export let logs = [];
   export let currentVersion = 'dev';
@@ -13,6 +13,7 @@
   let checking = false;
   let updateInfo = null;
   let checkError = '';
+  let copiedLogs = false;
 
   $: filteredLogs = filterText.trim()
     ? logs.filter((l) => l.toLowerCase().includes(filterText.trim().toLowerCase()))
@@ -40,10 +41,10 @@
   }
 
   async function copyLogs() {
-    try {
-      await navigator.clipboard.writeText(filteredLogs.join('\n'));
-    } catch {
-      // Clipboard fallback ignored
+    const ok = await copyToClipboard(filteredLogs.join('\n'));
+    if (ok) {
+      copiedLogs = true;
+      setTimeout(() => { copiedLogs = false; }, 1600);
     }
   }
 </script>
@@ -98,7 +99,9 @@
         <input type="checkbox" bind:checked={autoScroll} />
         Автопрокрутка
       </label>
-      <button type="button" class="btn btn-sm" on:click={copyLogs}>Копировать</button>
+      <button type="button" class="btn btn-sm" on:click={copyLogs}>
+        {copiedLogs ? 'Скопировано!' : 'Копировать'}
+      </button>
       <button type="button" class="btn btn-sm" on:click={onClearLogs}>Очистить</button>
     </div>
   </div>

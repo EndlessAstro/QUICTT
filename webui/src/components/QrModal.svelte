@@ -1,13 +1,12 @@
 <script>
   import { onMount } from 'svelte';
   import QRCode from 'qrcode';
-  import { apiGet } from '../lib/api.js';
+  import { apiGet, copyToClipboard } from '../lib/api.js';
 
   export let client = null;
   export let defaultHost = '';
   export let onClose = () => {};
 
-  let mode = 'direct';
   let hostOverride = '';
   let uri = '';
   let qrSvg = '';
@@ -30,8 +29,8 @@
     try {
       const q = new URLSearchParams();
       if (hostOverride.trim()) q.set('host', hostOverride.trim());
-      if (mode) q.set('mode', mode);
-      const res = await apiGet(`/api/clients/${encodeURIComponent(client.id)}/uri?${q.toString()}`);
+      const qs = q.toString();
+      const res = await apiGet(`/api/clients/${encodeURIComponent(client.id)}/uri${qs ? `?${qs}` : ''}`);
       uri = res.uri;
       qrSvg = await QRCode.toString(uri, {
         type: 'svg',
@@ -51,12 +50,12 @@
 
   async function copyURI() {
     if (!uri) return;
-    try {
-      await navigator.clipboard.writeText(uri);
+    const ok = await copyToClipboard(uri);
+    if (ok) {
       copied = true;
       setTimeout(() => { copied = false; }, 1800);
-    } catch {
-      // Fallback ignored
+    } else {
+      error = 'Выделите строку профиля выше и скопируйте (Ctrl+C).';
     }
   }
 </script>
@@ -72,17 +71,9 @@
       <div class="alert alert-error">{error}</div>
     {/if}
 
-    <div class="grid-2" style="grid-template-columns:1fr 1fr;gap:0.65rem;">
-      <div class="field">
-        <label for="qr-mode">Режим транспорта</label>
-        <select id="qr-mode" class="select" bind:value={mode} on:change={refreshURI}>
-          <option value="direct">direct (прямой QUIC)</option>
-          <option value="turn">turn (пул TURN)</option>
-          <option value="auto">auto (автопереключение)</option>
-        </select>
-      </div>
-      <div class="field">
-        <label for="qr-host">Адрес сервера (IP / DDNS)</label>
+    <div class="field">
+      <label for="qr-host">Внешний адрес сервера (IP / DDNS)</label>
+      <div style="display:flex;gap:0.5rem;align-items:center;">
         <input
           id="qr-host"
           class="input mono"
@@ -91,10 +82,11 @@
           placeholder="203.0.113.10"
           on:change={refreshURI}
         />
+        <button type="button" class="btn btn-sm" on:click={refreshURI}>Обновить</button>
       </div>
     </div>
 
-    <div style="display:flex;justify-content:center;background:#ffffff;border-radius:10px;padding:0.75rem;margin:0.4rem 0 0.85rem;">
+    <div class="qr-box">
       {#if loading}
         <span style="color:#475569;padding:4rem 0;">Генерация QR...</span>
       {:else if qrSvg}
@@ -103,13 +95,13 @@
     </div>
 
     <div class="field" style="margin-bottom:0.7rem;">
-      <label for="qr-uri">Строка профиля quictt://</label>
+      <label for="qr-uri">Строка профиля quictt:// (режим Direct / TURN / Автопилот выбирается в приложении)</label>
       <input id="qr-uri" class="input mono" type="text" readonly value={uri} on:focus={(e) => e.target.select()} />
     </div>
 
     <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
       <button type="button" class="btn btn-primary" on:click={copyURI}>
-        {copied ? 'Скопировано' : 'Копировать URI'}
+        {copied ? 'Скопировано!' : 'Копировать URI'}
       </button>
     </div>
   </div>

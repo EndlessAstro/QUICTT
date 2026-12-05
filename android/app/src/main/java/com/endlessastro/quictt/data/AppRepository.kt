@@ -39,10 +39,16 @@ class AppRepository(context: Context) {
         val trimmed = rawUri.trim()
         return ProfileUriParser.decode(trimmed).map { prof ->
             val current = _profiles.value.toMutableList()
-            val existingIdx = current.indexOfFirst { it.uri == trimmed }
+            // 1 key = 1 profile: deduplicate by exact URI or matching server endpoint + token.
+            val existingIdx = current.indexOfFirst { cur ->
+                cur.uri == trimmed || cur.parsed().getOrNull()?.let { prev ->
+                    prev.host == prof.host && prev.port == prof.port && prev.token == prof.token
+                } == true
+            }
             val record = if (existingIdx >= 0) {
                 current[existingIdx].copy(
-                    name = prof.name,
+                    uri = trimmed,
+                    name = prof.name.ifBlank { prof.host },
                     host = prof.host,
                     port = prof.port,
                     defaultMode = prof.mode,
@@ -70,20 +76,7 @@ class AppRepository(context: Context) {
     }
 
     fun selectProfile(profileId: String) {
-        val prof = _profiles.value.firstOrNull { it.id == profileId }
-        updateSettings { cur ->
-            if (prof != null) {
-                val auto = prof.defaultMode == "auto"
-                val baseMode = if (auto) cur.selectedMode else prof.defaultMode
-                cur.copy(
-                    selectedProfileId = profileId,
-                    selectedMode = baseMode,
-                    autopilotEnabled = auto
-                )
-            } else {
-                cur.copy(selectedProfileId = profileId)
-            }
-        }
+        updateSettings { cur -> cur.copy(selectedProfileId = profileId) }
     }
 
     fun deleteProfile(profileId: String) {

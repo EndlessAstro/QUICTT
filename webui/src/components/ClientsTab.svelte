@@ -1,17 +1,32 @@
 <script>
   import QrModal from './QrModal.svelte';
-  import { apiDelete, apiPatch, apiPost, formatBytes, formatTimestamp } from '../lib/api.js';
+  import { apiDelete, apiPatch, apiPost, copyToClipboard, formatBytes, formatTimestamp } from '../lib/api.js';
 
   export let clients = [];
   export let publicHost = '';
   export let onRefresh = async () => {};
 
   let newName = '';
-  let newMode = 'direct';
   let busy = false;
+  let detectingHost = false;
   let error = '';
   let copiedId = '';
   let qrClient = null;
+
+  $: hostMissing = !publicHost || publicHost.trim() === '' || publicHost.trim() === '203.0.113.10';
+
+  async function detectPublicHost() {
+    detectingHost = true;
+    error = '';
+    try {
+      await apiPost('/api/network/detect', { apply: true });
+      await onRefresh();
+    } catch (e) {
+      error = e.message;
+    } finally {
+      detectingHost = false;
+    }
+  }
 
   async function addClient() {
     busy = true;
@@ -19,7 +34,6 @@
     try {
       const created = await apiPost('/api/clients', {
         name: newName.trim(),
-        mode: newMode,
         host: publicHost.trim()
       });
       newName = '';
@@ -57,12 +71,12 @@
 
   async function copyURI(c) {
     if (!c.uri) return;
-    try {
-      await navigator.clipboard.writeText(c.uri);
+    const ok = await copyToClipboard(c.uri);
+    if (ok) {
       copiedId = c.id;
-      setTimeout(() => { copiedId = ''; }, 1600);
-    } catch {
-      // Clipboard fallback ignored
+      setTimeout(() => { copiedId = ''; }, 1800);
+    } else {
+      error = 'Браузер запретил доступ к буферу обмена — откройте QR и скопируйте строку вручную.';
     }
   }
 </script>
@@ -71,12 +85,22 @@
   <div class="alert alert-error">{error}</div>
 {/if}
 
+{#if hostMissing}
+  <div class="alert alert-info" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
+    <span>Внешний IP или DDNS-домен роутера ещё не задан — ссылки <span class="mono">quictt://</span> будут использовать адрес-заглушку.</span>
+    <button type="button" class="btn btn-sm btn-primary" disabled={detectingHost} on:click={detectPublicHost}>
+      {detectingHost ? 'Определение...' : 'Определить внешний IP'}
+    </button>
+  </div>
+{/if}
+
 <div class="card" style="margin-bottom:1rem;">
   <div class="card-header">
     <h2 class="card-title">Добавить клиентское устройство</h2>
+    <span class="badge badge-muted">1 ключ = единый профиль (режим выбирается на клиенте)</span>
   </div>
   <form on:submit|preventDefault={addClient} style="display:flex;gap:0.7rem;flex-wrap:wrap;align-items:flex-end;">
-    <div class="field" style="flex:2;min-width:200px;margin-bottom:0;">
+    <div class="field" style="flex:1;min-width:220px;margin-bottom:0;">
       <label for="new-client-name">Название устройства</label>
       <input
         id="new-client-name"
@@ -85,14 +109,6 @@
         bind:value={newName}
         placeholder="Например, Phone-1 или Laptop"
       />
-    </div>
-    <div class="field" style="flex:1;min-width:160px;margin-bottom:0;">
-      <label for="new-client-mode">Режим по умолчанию</label>
-      <select id="new-client-mode" class="select" bind:value={newMode}>
-        <option value="direct">direct</option>
-        <option value="turn">turn</option>
-        <option value="auto">auto</option>
-      </select>
     </div>
     <button type="submit" class="btn btn-primary" disabled={busy}>
       {busy ? 'Создание...' : 'Создать профиль'}
@@ -146,7 +162,7 @@
                 <div class="row-actions">
                   <button type="button" class="btn btn-sm" on:click={() => { qrClient = c; }}>QR</button>
                   <button type="button" class="btn btn-sm" on:click={() => copyURI(c)}>
-                    {copiedId === c.id ? 'Скопировано' : 'URI'}
+                    {copiedId === c.id ? 'Скопировано!' : 'Копировать URI'}
                   </button>
                   <button type="button" class="btn btn-sm" on:click={() => toggleDisabled(c)}>
                     {c.disabled ? 'Включить' : 'Отключить'}

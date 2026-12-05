@@ -35,7 +35,8 @@ type StandardTurnProvider struct {
 	creds TurnCredentials
 }
 
-// NewStandardTurnProvider creates a TurnCredentialsProvider from one or more turn:// URIs.
+// NewStandardTurnProvider creates a TurnCredentialsProvider from one or more
+// standard RFC 5766 / RFC 7065 TURN URIs (turn:// or turn:host:port?transport=udp).
 func NewStandardTurnProvider(uris []string) (*StandardTurnProvider, error) {
 	if len(uris) == 0 {
 		return nil, errors.New("turn: at least one TURN URI is required")
@@ -43,12 +44,23 @@ func NewStandardTurnProvider(uris []string) (*StandardTurnProvider, error) {
 	var urls []string
 	var user, pass string
 	for _, raw := range uris {
-		u, err := neturl.Parse(strings.TrimSpace(raw))
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		// Support RFC 7065 URIs without "//" such as turn:203.0.113.10:3478?transport=udp
+		if strings.HasPrefix(lower, "turns:") && !strings.HasPrefix(lower, "turns://") {
+			trimmed = "turns://" + trimmed[len("turns:"):]
+		} else if strings.HasPrefix(lower, "turn:") && !strings.HasPrefix(lower, "turn://") {
+			trimmed = "turn://" + trimmed[len("turn:"):]
+		}
+		u, err := neturl.Parse(trimmed)
 		if err != nil {
 			return nil, fmt.Errorf("turn: parse URI %q: %w", raw, err)
 		}
 		if u.Scheme != "turn" && u.Scheme != "turns" {
-			return nil, fmt.Errorf("turn: unsupported scheme %q (want turn:// or turns://)", u.Scheme)
+			return nil, fmt.Errorf("turn: unsupported scheme %q (want turn: / turn:// or turns://)", u.Scheme)
 		}
 		if u.Host == "" {
 			return nil, fmt.Errorf("turn: missing host in %q", raw)
@@ -70,6 +82,9 @@ func NewStandardTurnProvider(uris []string) (*StandardTurnProvider, error) {
 				pass = p
 			}
 		}
+	}
+	if len(urls) == 0 {
+		return nil, errors.New("turn: at least one valid TURN URI is required")
 	}
 	return &StandardTurnProvider{
 		creds: TurnCredentials{
@@ -222,7 +237,11 @@ func DialTURNRelayProtected(ctx context.Context, turnAddr string, creds TurnCred
 		return nil, nil, fmt.Errorf("turn allocate: %w", err)
 	}
 	if peerAddr != nil {
-		if err := tc.CreatePermission(peerAddr); err != nil {
+		permAddr := peerAddr
+		if v4 := peerAddr.IP.To4(); v4 != nil {
+			permAddr = &net.UDPAddr{IP: v4, Port: peerAddr.Port}
+		}
+		if err := tc.CreatePermission(permAddr); err != nil {
 			_ = relay.Close()
 			tc.Close()
 			_ = sock.Close()

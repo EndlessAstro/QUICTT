@@ -14,6 +14,7 @@ import (
 
 	"github.com/EndlessAstro/QUICTT/server/config"
 	"github.com/EndlessAstro/QUICTT/server/daemon"
+	"github.com/EndlessAstro/QUICTT/server/ndms"
 )
 
 const defaultReleaseCheckURL = "https://api.github.com/repos/EndlessAstro/QUICTT/releases/latest"
@@ -31,12 +32,13 @@ type TagUpdater interface {
 
 // RuntimeInfo describes runtime environment details of the running daemon.
 type RuntimeInfo struct {
-	Version         string
-	StartTime       time.Time
-	TUNName         string
-	NDMSName        string
-	NDMSManaged     bool
-	ReleaseCheckURL string
+	Version          string
+	StartTime        time.Time
+	TUNName          string
+	NDMSName         string
+	NDMSManaged      bool
+	ReleaseCheckURL  string
+	DetectPublicHost func(ctx context.Context) (ndms.DetectedHost, error)
 }
 
 // Server serves the embedded Web UI and REST/WebSocket control plane API.
@@ -144,6 +146,7 @@ func (s *Server) buildHandler() http.Handler {
 
 	mux.Handle("GET /api/network", s.requireAuth(http.HandlerFunc(s.handleGetNetwork)))
 	mux.Handle("PUT /api/network", s.requireAuth(http.HandlerFunc(s.handlePutNetwork)))
+	mux.Handle("POST /api/network/detect", s.requireAuth(http.HandlerFunc(s.handleDetectNetwork)))
 
 	mux.Handle("GET /api/logs", s.requireAuth(http.HandlerFunc(s.handleGetLogs)))
 	mux.Handle("GET /api/updates", s.requireAuth(http.HandlerFunc(s.handleCheckUpdates)))
@@ -483,6 +486,50 @@ func (s *Server) handlePutNetwork(w http.ResponseWriter, r *http.Request) {
 		resp["ndms_warning"] = tagWarning
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleDetectNetwork(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Apply *bool `json:"apply"`
+	}
+	if r.Body != nil {
+		defer r.Body.Close()
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body)
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+	defer cancel()
+
+	var detected ndms.DetectedHost
+	var err error
+	if s.runtime.DetectPublicHost != nil {
+		detected, err = s.runtime.DetectPublicHost(ctx)
+	} else {
+		detected, err = ndms.DetectPublicHost(ctx, nil, s.httpClient)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	curHost := strings.TrimSpace(s.store.Config().PublicHost)
+	shouldApply := (body.Apply != nil && *body.Apply) || curHost == "" || curHost == "203.0.113.10"
+	applied := false
+	if shouldApply && detected.PublicHost != "" {
+		if err := s.store.UpdateNetwork(detected.PublicHost, "", 0); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		applied = true
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"public_host": detected.PublicHost,
+		"wan_ip":      detected.WANIP,
+		"ddns_domain": detected.DDNSDomain,
+		"source":      detected.Source,
+		"applied":     applied,
+	})
 }
 
 func (s *Server) handleGetLogs(w http.ResponseWriter, r *http.Request) {

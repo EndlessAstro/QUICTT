@@ -1,10 +1,13 @@
 package com.endlessastro.quictt.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,12 +17,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -43,7 +46,9 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.endlessastro.quictt.data.SavedProfile
 
 @Composable
@@ -59,6 +64,7 @@ fun ProfilesTab(
     val clipboard = LocalClipboardManager.current
     var uriInput by remember { mutableStateOf("") }
     var qrPreviewProfile by remember { mutableStateOf<SavedProfile?>(null) }
+    var showLiveScanner by remember { mutableStateOf(false) }
 
     val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -68,24 +74,35 @@ fun ProfilesTab(
         }
     }
 
-    val cameraPreviewLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
-        if (bmp != null) {
-            QrBitmapDecoder.decodeBitmap(bmp)
-                .onSuccess { decoded -> onImportUri(decoded) }
-                .onFailure { onMessage("QR-код не найден: попробуйте загрузить скриншот из галереи") }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            showLiveScanner = true
+        } else {
+            onMessage("Для сканера нужен доступ к камере")
+        }
+    }
+
+    fun openCameraScanner() {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            showLiveScanner = true
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Импорт профиля quictt://", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("Добавить единый профиль", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
 
                     OutlinedTextField(
                         value = uriInput,
@@ -95,17 +112,27 @@ fun ProfilesTab(
                         modifier = Modifier.fillMaxWidth()
                     )
 
+                    Button(
+                        onClick = { openCameraScanner() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.QrCodeScanner, contentDescription = null)
+                        Text("  Сканировать QR камерой")
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
+                        OutlinedButton(
                             onClick = {
                                 if (uriInput.isNotBlank()) {
                                     onImportUri(uriInput)
                                     uriInput = ""
+                                } else {
+                                    onMessage("Вставьте ссылку quictt:// или отсканируйте QR")
                                 }
                             },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Добавить")
+                            Text("Добавить", maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = {
@@ -123,9 +150,6 @@ fun ProfilesTab(
                         }
                         OutlinedButton(onClick = { galleryPicker.launch("image/*") }) {
                             Icon(Icons.Rounded.PhotoLibrary, contentDescription = "QR из галереи")
-                        }
-                        OutlinedButton(onClick = { cameraPreviewLauncher.launch(null) }) {
-                            Icon(Icons.Rounded.CameraAlt, contentDescription = "Снимок QR")
                         }
                     }
                 }
@@ -153,12 +177,19 @@ fun ProfilesTab(
                             if (isSelected) {
                                 Icon(Icons.Rounded.CheckCircle, contentDescription = "Выбран", modifier = Modifier.size(18.dp))
                             }
-                            Text(prof.name, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                prof.name,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Text(
-                            "${prof.host}:${prof.port} · ${prof.defaultMode} · MTU ${prof.mtu}",
+                            "${prof.host}:${prof.port} · MTU ${prof.mtu}",
                             fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodySmall
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     IconButton(onClick = { qrPreviewProfile = prof }) {
@@ -172,11 +203,24 @@ fun ProfilesTab(
         }
     }
 
+    if (showLiveScanner) {
+        LiveQrScannerDialog(
+            onScanned = { scanned ->
+                showLiveScanner = false
+                onImportUri(scanned)
+            },
+            onPickFromGallery = {
+                galleryPicker.launch("image/*")
+            },
+            onDismiss = { showLiveScanner = false }
+        )
+    }
+
     qrPreviewProfile?.let { prof ->
         val bmp = remember(prof.uri) { QrBitmapDecoder.encodeToBitmap(prof.uri, 512) }
         AlertDialog(
             onDismissRequest = { qrPreviewProfile = null },
-            title = { Text(prof.name) },
+            title = { Text(prof.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                     Image(
