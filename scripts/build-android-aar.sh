@@ -5,7 +5,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_AAR="${1:-$ROOT/android/app/libs/quictt.aar}"
 mkdir -p "$(dirname "$OUT_AAR")"
 
-export PATH="$(go env GOPATH)/bin:$PATH"
+GOPATH_DIR="$(go env GOPATH)"
+export PATH="${GOPATH_DIR}/bin:$PATH"
 
 if ! command -v gomobile >/dev/null 2>&1 || ! command -v gobind >/dev/null 2>&1; then
     echo "Installing gomobile and gobind..."
