@@ -51,7 +51,7 @@ class VkLoginActivity : Activity() {
         root.addView(header)
 
         val hint = TextView(this).apply {
-            text = "После входа окно закроется автоматически. Капчу решайте как в обычном браузере."
+            text = "После входа окно закроется автоматически. Капчу решайте как в обычном браузере. Если VK показывает ошибку — вернитесь и выберите режим «VK Teams (авто)»: логин и токен для него не нужны."
             textSize = 13f
             setTextColor(Color.parseColor("#475569"))
             setPadding(40, 0, 24, 16)

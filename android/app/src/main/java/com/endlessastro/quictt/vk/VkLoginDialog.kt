@@ -30,9 +30,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
 private const val VK_AUTH_URL =
-    "https://oauth.vk.com/authorize?client_id=6287487&display=mobile" +
+    "https://oauth.vk.com/authorize?client_id=6287487&display=page" +
         "&redirect_uri=https%3A%2F%2Foauth.vk.com%2Fblank.html" +
-        "&response_type=token&scope=1073737727&v=5.199&revoke=1"
+        "&response_type=token&scope=1073737727&v=5.199"
 private const val VK_REDIRECT_PREFIX = "https://oauth.vk.com/blank.html"
 private const val VK_REDIRECT_PREFIX_RU = "https://oauth.vk.ru/blank.html"
 

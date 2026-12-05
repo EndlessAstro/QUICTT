@@ -23,7 +23,7 @@ func QUICConfig() *quic.Config {
 	return &quic.Config{
 		EnableDatagrams:      true,
 		InitialPacketSize:    1350,
-		HandshakeIdleTimeout: 10 * time.Second,
+		HandshakeIdleTimeout: 15 * time.Second,
 		MaxIdleTimeout:       90 * time.Second,
 		KeepAlivePeriod:      0, // Managed by QUICTT comfort-noise planner.
 	}

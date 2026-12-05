@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -204,34 +205,79 @@ func (e *ClientEngine) connectActiveTransport(ctx context.Context) error {
 	var newSessions []*transport.Session
 	var senders []transport.StreamSender
 	var lastErr error
+	credsByStream := make(map[int]transport.TurnCredentials, streamCount)
 
+	type streamResult struct {
+		streamID int
+		sess     *transport.Session
+		creds    transport.TurnCredentials
+		err      error
+	}
+
+	// Dial every stream in parallel. Dialing sequentially let one slow TURN
+	// relay consume the whole connect budget and cancel the remaining streams
+	// with a confusing "context canceled".
+	results := make(chan streamResult, streamCount)
+	var wg sync.WaitGroup
 	for i := 0; i < streamCount; i++ {
-		var streamCreds transport.TurnCredentials
-		if needTurnCreds {
-			if multiProvider != nil {
-				streamCreds, err = e.streamCredentials(ctx, i+1, multiProvider)
-			} else {
-				streamCreds = baseCreds
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			var streamCreds transport.TurnCredentials
+			if needTurnCreds {
+				if multiProvider != nil {
+					fresh, credErr := e.streamCredentials(ctx, idx+1, multiProvider)
+					if credErr != nil {
+						e.logf("[STREAM #%d] initial credentials failed: %v", idx+1, credErr)
+						results <- streamResult{streamID: idx + 1, err: credErr}
+						return
+					}
+					streamCreds = fresh
+				} else {
+					streamCreds = baseCreds
+				}
 			}
-			if err != nil {
-				lastErr = err
-				e.logf("[STREAM #%d] initial credentials failed: %v", i+1, err)
-				continue
+			sess, dialErr := e.dialOneStream(ctx, idx+1, active, remoteAddr, streamCreds)
+			if dialErr != nil {
+				e.logf("[STREAM #%d] initial connect failed: %v", idx+1, dialErr)
+				results <- streamResult{streamID: idx + 1, err: dialErr}
+				return
 			}
-		}
-		sess, err := e.dialOneStream(ctx, i+1, active, remoteAddr, streamCreds)
-		if err != nil {
-			lastErr = err
-			e.logf("[STREAM #%d] initial connect failed: %v", i+1, err)
+			results <- streamResult{streamID: idx + 1, sess: sess, creds: streamCreds}
+		}(i)
+	}
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	for res := range results {
+		if res.err != nil {
+			// Prefer the first real failure over the cancellation noise caused by
+			// the overall connect deadline.
+			if lastErr == nil || (errors.Is(lastErr, context.Canceled) && !errors.Is(res.err, context.Canceled)) {
+				lastErr = res.err
+			}
 			continue
 		}
-		newSessions = append(newSessions, sess)
+		newSessions = append(newSessions, res.sess)
+		credsByStream[res.streamID] = res.creds
+	}
+
+	// Keep stream order deterministic so the pool and logs are stable.
+	sort.Slice(newSessions, func(i, j int) bool {
+		return newSessions[i].ID() < newSessions[j].ID()
+	})
+	for _, sess := range newSessions {
 		senders = append(senders, sess)
-		e.startSessionReceiver(ctx, sess, active, remoteAddr, streamCreds)
+		e.startSessionReceiver(ctx, sess, active, remoteAddr, credsByStream[sess.ID()])
 	}
 
 	if len(newSessions) == 0 {
 		if lastErr != nil {
+			if active == transport.ModeTurn {
+				return fmt.Errorf("%w (TURN-релей не достучался до сервера: проверьте, что quictt-server запущен и UDP-порт %d доступен из интернета — фаервол, проброс порта или CGNAT)", lastErr, e.cfg.Profile.Port)
+			}
 			return lastErr
 		}
 		return errors.New("core: failed to establish any QUICTT stream")
@@ -302,10 +348,12 @@ func (e *ClientEngine) dialOneStream(
 		if turnProto == "" {
 			turnProto = "udp"
 		}
+		e.logf("[STREAM #%d] TURN allocate: relay=%s proto=%s server=%s", streamID, turnAddr, turnProto, remoteAddr)
 		relay, relayCloser, dialErr := transport.DialTURNRelayWithOptions(ctx, turnAddr, creds, remoteAddr, e.gate, e.cfg.ProtectSocket, turnProto, e.cfg.BootstrapDNS)
 		if dialErr != nil {
 			return nil, dialErr
 		}
+		e.logf("[STREAM #%d] TURN allocated: local=%s server=%s", streamID, relay.LocalAddr(), remoteAddr)
 		ssrc := randomUint32()
 		mode := e.srtpMode()
 		srtpConn, wrapErr := obfs.WrapSRTPPacketConn(relay, ssrc, mode, e.obfsKey)
@@ -374,7 +422,7 @@ func (e *ClientEngine) reconnectSlot(
 	if e.modes.ActiveTransport() != active {
 		return
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	dialCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
 	// VK-style providers issue short-lived, single-allocation credentials, so a

@@ -18,7 +18,7 @@ import (
 	"github.com/EndlessAstro/QUICTT/core/turnvk"
 )
 
-const version = "0.3.2"
+const version = "0.3.3"
 
 // SocketProtector marks outbound socket file descriptors so Android VpnService
 // excludes them from the active VPN tunnel route.
@@ -387,7 +387,7 @@ func (c *Controller) connectWithDialer(uri string, modeOverride string, deviceID
 	c.engineCancel = engineCancel
 	c.mu.Unlock()
 
-	connectTimer := time.AfterFunc(20*time.Second, engineCancel)
+	connectTimer := time.AfterFunc(45*time.Second, engineCancel)
 	err = eng.Start(engineCtx)
 	connectTimer.Stop()
 	if err != nil {
