@@ -1,0 +1,4 @@
+-keep class go.** { *; }
+-keep class com.endlessastro.quictt.core.** { *; }
+-dontwarn go.**
+-dontwarn com.endlessastro.quictt.core.**

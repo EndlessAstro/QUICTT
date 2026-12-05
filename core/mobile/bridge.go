@@ -1,0 +1,483 @@
+package mobile
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/EndlessAstro/QUICTT/core"
+	"github.com/EndlessAstro/QUICTT/core/protocol"
+	"github.com/EndlessAstro/QUICTT/core/transport"
+)
+
+const version = "0.1.0"
+
+// SocketProtector marks outbound socket file descriptors so Android VpnService
+// excludes them from the active VPN tunnel route.
+type SocketProtector interface {
+	Protect(fd int32) bool
+}
+
+// TurnProvider supplies TURN relay credentials (either JSON or newline/comma-separated turn:// URIs).
+type TurnProvider interface {
+	FetchCredentials() (string, error)
+}
+
+// EventListener receives engine lifecycle transitions and diagnostic log lines.
+type EventListener interface {
+	OnStateChanged(state string)
+	OnLog(line string)
+}
+
+// PacketSink receives decrypted downlink IPv4/IPv6 packets when using callback mode instead of AttachTun.
+type PacketSink interface {
+	WritePacket(packet []byte) error
+}
+
+// CoreVersion returns the semantic version of the embedded QUICTT Go core.
+func CoreVersion() string {
+	return version
+}
+
+// ParseProfile validates a quictt:// URI and returns formatted JSON metadata for UI display.
+func ParseProfile(uri string) (string, error) {
+	p, err := protocol.DecodeURI(uri)
+	if err != nil {
+		return "", err
+	}
+	out, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+type authSummaryJSON struct {
+	AssignedIP    string   `json:"assigned_ip"`
+	SubnetMask    string   `json:"subnet_mask"`
+	PrefixLen     int      `json:"prefix_len"`
+	DNSServers    []string `json:"dns_servers"`
+	MTU           int      `json:"mtu"`
+	ServerVersion string   `json:"server_version"`
+	KeepaliveSec  int      `json:"keepalive_sec"`
+}
+
+type jsonTurnCreds struct {
+	URLs     []string `json:"urls"`
+	Username string   `json:"username"`
+	Password string   `json:"password"`
+	TTLSec   int      `json:"ttl_sec"`
+}
+
+type turnProviderAdapter struct {
+	provider TurnProvider
+}
+
+func (a turnProviderAdapter) GetCredentials(_ context.Context) (transport.TurnCredentials, error) {
+	if a.provider == nil {
+		return transport.TurnCredentials{}, errors.New("mobile: TURN provider is not configured")
+	}
+	raw, err := a.provider.FetchCredentials()
+	if err != nil {
+		return transport.TurnCredentials{}, err
+	}
+	return parseTurnCredentialsString(raw)
+}
+
+func normalizeTurnAddress(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(strings.ToLower(s), "turns:") && !strings.HasPrefix(strings.ToLower(s), "turns://") {
+		s = strings.TrimPrefix(strings.TrimPrefix(s, "turns:"), "TURNS:")
+	} else if strings.HasPrefix(strings.ToLower(s), "turn:") && !strings.HasPrefix(strings.ToLower(s), "turn://") {
+		s = strings.TrimPrefix(strings.TrimPrefix(s, "turn:"), "TURN:")
+	}
+	return strings.TrimSpace(s)
+}
+
+func parseTurnCredentialsString(raw string) (transport.TurnCredentials, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return transport.TurnCredentials{}, errors.New("mobile: TURN credentials are empty")
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var jc jsonTurnCreds
+		if err := json.Unmarshal([]byte(trimmed), &jc); err != nil {
+			return transport.TurnCredentials{}, fmt.Errorf("parse TURN JSON credentials: %w", err)
+		}
+		if len(jc.URLs) == 0 {
+			return transport.TurnCredentials{}, errors.New("mobile: TURN credentials JSON contains no urls")
+		}
+		// Normalize any turn:// URIs inside urls[] through StandardTurnProvider if formatted as URI.
+		hasURI := false
+		for i, u := range jc.URLs {
+			lu := strings.ToLower(strings.TrimSpace(u))
+			if strings.HasPrefix(lu, "turn://") || strings.HasPrefix(lu, "turns://") {
+				hasURI = true
+				break
+			}
+			jc.URLs[i] = normalizeTurnAddress(u)
+		}
+		if hasURI {
+			stp, err := transport.NewStandardTurnProvider(jc.URLs)
+			if err != nil {
+				return transport.TurnCredentials{}, err
+			}
+			creds, err := stp.GetCredentials(context.Background())
+			if err != nil {
+				return transport.TurnCredentials{}, err
+			}
+			if jc.Username != "" {
+				creds.Username = jc.Username
+			}
+			if jc.Password != "" {
+				creds.Password = jc.Password
+			}
+			if jc.TTLSec > 0 {
+				creds.ExpiresAt = time.Now().Add(time.Duration(jc.TTLSec) * time.Second)
+			}
+			return creds, nil
+		}
+
+		creds := transport.TurnCredentials{
+			URLs:     jc.URLs,
+			Username: jc.Username,
+			Password: jc.Password,
+		}
+		if jc.TTLSec > 0 {
+			creds.ExpiresAt = time.Now().Add(time.Duration(jc.TTLSec) * time.Second)
+		}
+		return creds, nil
+	}
+
+	fields := strings.FieldsFunc(trimmed, func(r rune) bool {
+		return r == '\n' || r == '\r' || r == ',' || r == ';'
+	})
+	var uris []string
+	for _, f := range fields {
+		if s := strings.TrimSpace(f); s != "" {
+			uris = append(uris, s)
+		}
+	}
+	stp, err := transport.NewStandardTurnProvider(uris)
+	if err != nil {
+		return transport.TurnCredentials{}, err
+	}
+	return stp.GetCredentials(context.Background())
+}
+
+// Controller wraps core.ClientEngine behind gomobile-safe primitive types.
+type Controller struct {
+	listener     EventListener
+	protector    SocketProtector
+	turnProvider TurnProvider
+
+	mu           sync.Mutex
+	engine       *core.ClientEngine
+	engineCancel context.CancelFunc
+	tunFile      io.ReadWriteCloser
+	sink         PacketSink
+	tunDone      chan struct{}
+}
+
+// NewController constructs a mobile Controller bound to Android callbacks.
+func NewController(listener EventListener, protector SocketProtector, turnProvider TurnProvider) *Controller {
+	return &Controller{
+		listener:     listener,
+		protector:    protector,
+		turnProvider: turnProvider,
+	}
+}
+
+// Connect parses uri, starts ClientEngine with optional modeOverride ("", "direct", "turn", "auto"),
+// and returns the server-assigned interface configuration serialized as JSON.
+func (c *Controller) Connect(uri string, modeOverride string) (string, error) {
+	return c.connectWithDialer(uri, modeOverride, "android-quictt", nil)
+}
+
+func (c *Controller) connectWithDialer(uri string, modeOverride string, deviceID string, dialFn core.StreamDialFunc) (string, error) {
+	prof, err := protocol.DecodeURI(uri)
+	if err != nil {
+		return "", err
+	}
+	if m := strings.TrimSpace(modeOverride); m != "" {
+		prof.Mode = m
+	}
+
+	c.Stop()
+
+	var protectorFn transport.SocketProtector
+	if c.protector != nil {
+		protectorFn = func(fd int) bool {
+			return c.protector.Protect(int32(fd))
+		}
+	}
+
+	var turnAdapter transport.TurnCredentialsProvider
+	if c.turnProvider != nil {
+		turnAdapter = turnProviderAdapter{provider: c.turnProvider}
+	}
+
+	eng, err := core.NewClientEngine(core.EngineConfig{
+		Profile:       prof,
+		DeviceID:      deviceID,
+		TurnProvider:  turnAdapter,
+		ProtectSocket: protectorFn,
+		Autopilot:     transport.DefaultAutopilotConfig(),
+		DialStreamFn:  dialFn,
+		OnDownlink:    c.handleDownlink,
+		OnStateChange: func(st core.EngineState) {
+			if c.listener != nil {
+				c.listener.OnStateChanged(string(st))
+			}
+		},
+		OnLog: func(line string) {
+			if c.listener != nil {
+				c.listener.OnLog(line)
+			}
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+
+	engineCtx, engineCancel := context.WithCancel(context.Background())
+
+	c.mu.Lock()
+	c.engine = eng
+	c.engineCancel = engineCancel
+	c.mu.Unlock()
+
+	connectTimer := time.AfterFunc(20*time.Second, engineCancel)
+	err = eng.Start(engineCtx)
+	connectTimer.Stop()
+	if err != nil {
+		engineCancel()
+		_ = eng.Stop()
+		c.mu.Lock()
+		if c.engine == eng {
+			c.engine = nil
+			c.engineCancel = nil
+		}
+		c.mu.Unlock()
+		return "", err
+	}
+
+	cfg := eng.AssignedConfig()
+	prefix := 24
+	if mask := net.ParseIP(cfg.SubnetMask).To4(); mask != nil {
+		ones, _ := net.IPMask(mask).Size()
+		if ones > 0 {
+			prefix = ones
+		}
+	}
+	summary := authSummaryJSON{
+		AssignedIP:    cfg.AssignedIP,
+		SubnetMask:    cfg.SubnetMask,
+		PrefixLen:     prefix,
+		DNSServers:    cfg.DNSServers,
+		MTU:           cfg.MTU,
+		ServerVersion: cfg.ServerVersion,
+		KeepaliveSec:  cfg.KeepaliveSec,
+	}
+	raw, err := json.Marshal(summary)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+func (c *Controller) handleDownlink(pkt []byte) {
+	if len(pkt) == 0 {
+		return
+	}
+	c.mu.Lock()
+	tunF := c.tunFile
+	sink := c.sink
+	c.mu.Unlock()
+
+	if tunF != nil {
+		_, _ = tunF.Write(pkt)
+	} else if sink != nil {
+		_ = sink.WritePacket(pkt)
+	}
+}
+
+// AttachTun duplicates the Android VpnService TUN file descriptor and pumps packets
+// in Go background goroutines until Stop is called.
+func (c *Controller) AttachTun(fd int32, mtu int32) error {
+	tunF, err := openDupTun(int(fd))
+	if err != nil {
+		return err
+	}
+
+	c.mu.Lock()
+	if c.engine == nil {
+		c.mu.Unlock()
+		_ = tunF.Close()
+		return errors.New("mobile: engine is not connected")
+	}
+	if c.tunFile != nil {
+		_ = c.tunFile.Close()
+	}
+	c.tunFile = tunF
+	eng := c.engine
+	doneCh := make(chan struct{})
+	c.tunDone = doneCh
+	c.mu.Unlock()
+
+	bufSize := int(mtu) + 64
+	if bufSize < 2048 {
+		bufSize = 2048
+	}
+	go func() {
+		defer close(doneCh)
+		buf := make([]byte, bufSize)
+		for {
+			n, err := tunF.Read(buf)
+			if err != nil {
+				return
+			}
+			if n < 20 {
+				continue
+			}
+			ver := buf[0] >> 4
+			if ver != 4 && ver != 6 {
+				continue
+			}
+			pkt := make([]byte, n)
+			copy(pkt, buf[:n])
+			_ = eng.SendUplink(pkt)
+		}
+	}()
+	return nil
+}
+
+// AttachPacketSink registers a Kotlin/Java downlink receiver when AttachTun is not used.
+func (c *Controller) AttachPacketSink(sink PacketSink) {
+	c.mu.Lock()
+	c.sink = sink
+	c.mu.Unlock()
+}
+
+// PushOutboundPacket sends a single raw IPv4/IPv6 packet into the active ClientEngine.
+func (c *Controller) PushOutboundPacket(packet []byte) error {
+	c.mu.Lock()
+	eng := c.engine
+	c.mu.Unlock()
+	if eng == nil {
+		return errors.New("mobile: engine is not connected")
+	}
+	return eng.SendUplink(packet)
+}
+
+// SetMode switches active engine mode ("direct", "turn", or "auto").
+func (c *Controller) SetMode(mode string) error {
+	c.mu.Lock()
+	eng := c.engine
+	c.mu.Unlock()
+	if eng == nil {
+		return errors.New("mobile: engine is not connected")
+	}
+	return eng.SetMode(transport.Mode(strings.TrimSpace(mode)))
+}
+
+// SetScreenOff passes Android interactive/Doze screen state hints to the liveness planner.
+func (c *Controller) SetScreenOff(off bool) {
+	c.mu.Lock()
+	eng := c.engine
+	c.mu.Unlock()
+	if eng != nil {
+		eng.SetScreenOff(off)
+	}
+}
+
+// SetNetworkState informs Autopilot of physical link loss, restoration, or Wi-Fi/Cellular handoffs.
+func (c *Controller) SetNetworkState(available bool, networkType string) {
+	c.mu.Lock()
+	eng := c.engine
+	c.mu.Unlock()
+	if eng != nil {
+		eng.SetNetworkState(available, networkType)
+	}
+}
+
+// ProbeDirect executes a single stateless 0x04 AEAD path probe and returns RTT in milliseconds.
+func (c *Controller) ProbeDirect(timeoutMillis int64) (int64, error) {
+	c.mu.Lock()
+	eng := c.engine
+	c.mu.Unlock()
+	if eng == nil {
+		return 0, errors.New("mobile: engine is not connected")
+	}
+	if timeoutMillis <= 0 {
+		timeoutMillis = 3000
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMillis)*time.Millisecond)
+	defer cancel()
+	rtt, err := eng.ProbeDirect(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return rtt.Milliseconds(), nil
+}
+
+// StatsJson returns current engine statistics encoded as JSON.
+func (c *Controller) StatsJson() string {
+	c.mu.Lock()
+	eng := c.engine
+	c.mu.Unlock()
+	if eng == nil {
+		return `{"state":"stopped","configured_mode":"direct","active_transport":"direct","tx_bytes":0,"rx_bytes":0,"stream_count":0,"healthy_streams":0}`
+	}
+	raw, _ := json.Marshal(eng.Stats())
+	return string(raw)
+}
+
+// DiagnosticsJson returns per-stream health metrics encoded as JSON array.
+func (c *Controller) DiagnosticsJson() string {
+	c.mu.Lock()
+	eng := c.engine
+	c.mu.Unlock()
+	if eng == nil {
+		return "[]"
+	}
+	raw, _ := json.Marshal(eng.Diagnostics())
+	return string(raw)
+}
+
+// Stop closes the TUN reader, shuts down ClientEngine, and detaches active handles.
+func (c *Controller) Stop() {
+	c.mu.Lock()
+	tunF := c.tunFile
+	c.tunFile = nil
+	doneCh := c.tunDone
+	c.tunDone = nil
+	eng := c.engine
+	c.engine = nil
+	cancel := c.engineCancel
+	c.engineCancel = nil
+	c.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+
+	if tunF != nil {
+		_ = tunF.Close()
+		if doneCh != nil {
+			select {
+			case <-doneCh:
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+	}
+	if eng != nil {
+		_ = eng.Stop()
+	}
+}

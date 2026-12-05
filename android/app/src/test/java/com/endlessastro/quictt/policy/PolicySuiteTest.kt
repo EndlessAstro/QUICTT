@@ -1,0 +1,92 @@
+package com.endlessastro.quictt.policy
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PolicySuiteTest {
+
+    @Test
+    fun wifiAutoPauseMatchesQuotedTrustedSsid() {
+        val policy = WifiAutoPausePolicy(
+            trustedSsids = WifiAutoPausePolicy.parseSsidList("\"HomeNet_5G\", OfficeWiFi"),
+            enabled = true
+        )
+        assertEquals(WifiPauseDecision.PAUSED_ON_TRUSTED_WIFI, policy.evaluate(true, "\"HomeNet_5G\""))
+        assertEquals(WifiPauseDecision.ACTIVE, policy.evaluate(true, "CoffeeShop"))
+        assertEquals(WifiPauseDecision.ACTIVE, policy.evaluate(true, "<unknown ssid>"))
+        assertEquals(WifiPauseDecision.ACTIVE, policy.evaluate(false, "HomeNet_5G"))
+    }
+
+    @Test
+    fun physicalNetworkTrackerPrioritizesWifiAndTracksHandoff() {
+        val policy = WifiAutoPausePolicy(setOf("HomeRouter"), enabled = true)
+        val tracker = PhysicalNetworkTracker(policy)
+
+        val t1 = tracker.onAvailable(1L, PhysicalTransport.CELLULAR)
+        assertTrue(t1.shouldNotifyEngine)
+        assertEquals(PhysicalTransport.CELLULAR, t1.snapshot.transport)
+        assertEquals(WifiPauseDecision.ACTIVE, t1.pauseDecision)
+
+        // Wi-Fi comes up -> preferred over Cellular, triggers trusted Wi-Fi pause
+        val t2 = tracker.onAvailable(2L, PhysicalTransport.WIFI, "\"HomeRouter\"")
+        assertTrue(t2.shouldNotifyEngine)
+        assertEquals(PhysicalTransport.WIFI, t2.snapshot.transport)
+        assertEquals(WifiPauseDecision.PAUSED_ON_TRUSTED_WIFI, t2.pauseDecision)
+
+        // Wi-Fi lost -> falls back to Cellular and resumes
+        val t3 = tracker.onLost(2L)
+        assertTrue(t3.shouldNotifyEngine)
+        assertEquals(PhysicalTransport.CELLULAR, t3.snapshot.transport)
+        assertEquals(WifiPauseDecision.ACTIVE, t3.pauseDecision)
+
+        // Cellular lost -> offline
+        val t4 = tracker.onLost(1L)
+        assertTrue(t4.shouldNotifyEngine)
+        assertFalse(t4.snapshot.available)
+    }
+
+    @Test
+    fun recoveryPoliciesBackoffAndReset() {
+        val tun = TunRecoveryPolicy(baseDelayMs = 1000L, maxDelayMs = 10_000L, maxAttemptsBeforeCooldown = 3)
+        assertEquals(1000L, tun.nextDelayMs())
+        assertEquals(2000L, tun.nextDelayMs())
+        assertEquals(4000L, tun.nextDelayMs())
+        assertTrue(tun.shouldEnterLongCooldown())
+        tun.reset()
+        assertFalse(tun.shouldEnterLongCooldown())
+        assertEquals(1000L, tun.nextDelayMs())
+
+        val worker = WorkerRecoveryPolicy(maxRapidRestarts = 4, windowMs = 60_000L, backoffBaseMs = 500L)
+        assertEquals(0L, worker.recordRestartAndGetDelayMs(1_000L))
+        assertEquals(500L, worker.recordRestartAndGetDelayMs(2_000L))
+        assertEquals(1000L, worker.recordRestartAndGetDelayMs(3_000L))
+        // After window expires, burst resets cleanly
+        assertEquals(0L, worker.recordRestartAndGetDelayMs(70_000L))
+    }
+
+    @Test
+    fun profileUriRoundTripDomainAndValidation() {
+        val prof = QuicttProfile(
+            name = "Home Router",
+            host = "myrouter.example.org",
+            port = 56000,
+            token = "client-token-01",
+            obfsKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            certPin = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+            mode = "auto",
+            mtu = 1280,
+            dns = listOf("10.77.0.1"),
+            turnStreams = 6
+        )
+        val uri = ProfileUriParser.encode(prof)
+        val decoded = ProfileUriParser.decode(uri).getOrThrow()
+        assertEquals(prof, decoded)
+
+        assertTrue(ProfileUriParser.decode("https://example.org").isFailure)
+        assertTrue(ProfileUriParser.decode(uri).map { it.copy(mtu = 900) }.mapCatching {
+            ProfileUriParser.validate(it)
+        }.isFailure)
+    }
+}

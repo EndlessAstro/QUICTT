@@ -1,0 +1,157 @@
+package com.endlessastro.quictt.ui
+
+import android.app.Application
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.endlessastro.quictt.data.AppRepository
+import com.endlessastro.quictt.data.AppSettings
+import com.endlessastro.quictt.data.InstalledAppItem
+import com.endlessastro.quictt.data.SavedProfile
+import com.endlessastro.quictt.vpn.QuicttVpnService
+import com.endlessastro.quictt.vpn.VpnRuntimeBus
+import com.endlessastro.quictt.vpn.VpnRuntimeSnapshot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val repo = AppRepository(application)
+
+    val profiles: StateFlow<List<SavedProfile>> = repo.profiles
+    val settings: StateFlow<AppSettings> = repo.settings
+    val runtime: StateFlow<VpnRuntimeSnapshot> = VpnRuntimeBus.snapshot
+    val logs: StateFlow<List<String>> = VpnRuntimeBus.logs
+
+    private val _installedApps = MutableStateFlow<List<InstalledAppItem>>(emptyList())
+    val installedApps: StateFlow<List<InstalledAppItem>> = _installedApps.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    init {
+        refreshInstalledApps()
+    }
+
+    fun refreshInstalledApps() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _installedApps.value = repo.loadInstalledApps()
+        }
+    }
+
+    fun clearToast() {
+        _toastMessage.value = null
+    }
+
+    fun showToast(msg: String) {
+        _toastMessage.value = msg
+    }
+
+    fun importUri(uri: String) {
+        repo.importProfileUri(uri)
+            .onSuccess { prof ->
+                _toastMessage.value = "Импортирован профиль «${prof.name}»"
+            }
+            .onFailure { err ->
+                _toastMessage.value = "Ошибка ссылки: ${err.message}"
+            }
+    }
+
+    fun selectProfile(id: String) {
+        repo.selectProfile(id)
+    }
+
+    fun deleteProfile(id: String) {
+        repo.deleteProfile(id)
+        _toastMessage.value = "Профиль удалён"
+    }
+
+    fun setBaseMode(mode: String) {
+        repo.updateSettings { it.copy(selectedMode = mode) }
+        if (!settings.value.autopilotEnabled && isRunning()) {
+            sendModeIntent(mode)
+        }
+    }
+
+    fun setAutopilot(enabled: Boolean) {
+        repo.updateSettings { it.copy(autopilotEnabled = enabled) }
+        if (isRunning()) {
+            sendModeIntent(if (enabled) "auto" else settings.value.selectedMode)
+        }
+    }
+
+    fun togglePackageExclusion(packageName: String) {
+        repo.updateSettings { cur ->
+            val next = cur.excludedPackages.toMutableSet()
+            if (packageName in next) next.remove(packageName) else next.add(packageName)
+            cur.copy(excludedPackages = next)
+        }
+    }
+
+    fun setSplitTunnelEnabled(enabled: Boolean) {
+        repo.updateSettings { it.copy(splitTunnelEnabled = enabled) }
+    }
+
+    fun saveAdvancedSettings(
+        turnUris: String,
+        externalAuthority: String,
+        wifiAutoPause: Boolean,
+        trustedSsids: String
+    ) {
+        repo.updateSettings {
+            it.copy(
+                turnUris = turnUris.trim(),
+                externalTurnAuthority = externalAuthority.trim(),
+                wifiAutoPauseEnabled = wifiAutoPause,
+                trustedSsids = trustedSsids.trim()
+            )
+        }
+        _toastMessage.value = "Настройки сохранены"
+    }
+
+    fun connect() {
+        val ctx = getApplication<Application>()
+        val prof = repo.selectedProfile()
+        if (prof == null) {
+            _toastMessage.value = "Сначала добавьте профиль quictt:// во вкладке «Профили»"
+            return
+        }
+        val intent = Intent(ctx, QuicttVpnService::class.java).apply {
+            action = QuicttVpnService.ACTION_CONNECT
+            putExtra(QuicttVpnService.EXTRA_URI, prof.uri)
+            putExtra(QuicttVpnService.EXTRA_MODE, repo.settings.value.effectiveEngineMode())
+        }
+        ContextCompat.startForegroundService(ctx, intent)
+    }
+
+    fun disconnect() {
+        val ctx = getApplication<Application>()
+        ctx.startService(Intent(ctx, QuicttVpnService::class.java).setAction(QuicttVpnService.ACTION_DISCONNECT))
+    }
+
+    fun probeDirect() {
+        val ctx = getApplication<Application>()
+        ctx.startService(Intent(ctx, QuicttVpnService::class.java).setAction(QuicttVpnService.ACTION_PROBE_DIRECT))
+    }
+
+    fun clearLogs() {
+        VpnRuntimeBus.clearLogs()
+    }
+
+    private fun isRunning(): Boolean {
+        val st = runtime.value.stats.state
+        return st == "connected" || st == "connecting" || st == "reconnecting"
+    }
+
+    private fun sendModeIntent(mode: String) {
+        val ctx = getApplication<Application>()
+        val intent = Intent(ctx, QuicttVpnService::class.java).apply {
+            action = QuicttVpnService.ACTION_SET_MODE
+            putExtra(QuicttVpnService.EXTRA_MODE, mode)
+        }
+        ctx.startService(intent)
+    }
+}
