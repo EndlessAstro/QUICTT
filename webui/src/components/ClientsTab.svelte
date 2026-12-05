@@ -9,6 +9,7 @@
   let newName = '';
   let newVk = '';
   let busy = false;
+  let generatingVk = false;
   let detectingHost = false;
   let error = '';
   let copiedId = '';
@@ -26,6 +27,21 @@
       error = e.message;
     } finally {
       detectingHost = false;
+    }
+  }
+
+  async function generateVkHash() {
+    generatingVk = true;
+    error = '';
+    try {
+      const res = await apiPost('/api/vk/teams/call', {});
+      const link = (res.join_link || '').trim();
+      if (!link) throw new Error('Сервер не вернул ссылку на звонок');
+      newVk = newVk.trim() ? `${newVk.trim()}\n${link}` : link;
+    } catch (e) {
+      error = e.message;
+    } finally {
+      generatingVk = false;
     }
   }
 
@@ -123,6 +139,17 @@
         placeholder={'https://vk.com/call/join/…\nhttps://vk.com/call/join/…'}
         style="resize:vertical;"
       ></textarea>
+      <div style="display:flex;justify-content:flex-end;margin-top:0.35rem;">
+        <button
+          type="button"
+          class="btn btn-sm"
+          disabled={generatingVk}
+          on:click={generateVkHash}
+          title="Сервер зарегистрирует гостя VK Teams, создаст звонок и подставит его хеш"
+        >
+          {generatingVk ? 'Генерация...' : 'Сгенерировать VK-хеш (VK Teams)'}
+        </button>
+      </div>
     </div>
     <button type="submit" class="btn btn-primary" disabled={busy}>
       {busy ? 'Создание...' : 'Создать профиль'}

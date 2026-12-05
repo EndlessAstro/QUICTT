@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import com.endlessastro.quictt.policy.ProfileUriParser
+import com.endlessastro.quictt.vk.VkSpecCodec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,15 +69,35 @@ class AppRepository(context: Context) {
                 ).also { current.add(0, it) }
             }
             saveProfiles(current)
-            if (_settings.value.selectedProfileId == null) {
-                updateSettings { it.copy(selectedProfileId = record.id) }
+            val vk = prof.vk.trim()
+            updateSettings { cur ->
+                var next = cur
+                if (cur.selectedProfileId == null) {
+                    next = next.copy(selectedProfileId = record.id)
+                }
+                // A profile provisioned by the router may carry VK call hashes.
+                // The engine reads the TURN source from settings, so mirror the
+                // profile's VK list there or scanning the QR would be a no-op.
+                if (vk.isNotEmpty()) {
+                    next = next.copy(turnSource = VkSpecCodec.linkJson(vk))
+                }
+                next
             }
             record
         }
     }
 
     fun selectProfile(profileId: String) {
-        updateSettings { cur -> cur.copy(selectedProfileId = profileId) }
+        val vk = _profiles.value.firstOrNull { it.id == profileId }
+            ?.parsed()?.getOrNull()?.vk?.trim().orEmpty()
+        updateSettings { cur ->
+            var next = cur.copy(selectedProfileId = profileId)
+            val curIsVk = VkSpecCodec.parse(cur.turnSource) != null
+            if (vk.isNotEmpty() && (cur.turnSource.isBlank() || curIsVk)) {
+                next = next.copy(turnSource = VkSpecCodec.linkJson(vk))
+            }
+            next
+        }
     }
 
     fun deleteProfile(profileId: String) {

@@ -1,5 +1,9 @@
 package com.endlessastro.quictt.ui
 
+import android.app.Activity
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -43,7 +47,7 @@ import com.endlessastro.quictt.BuildConfig
 import com.endlessastro.quictt.data.AppSettings
 import com.endlessastro.quictt.policy.TurnSourceKind
 import com.endlessastro.quictt.policy.TurnSourceParser
-import com.endlessastro.quictt.vk.VkLoginDialog
+import com.endlessastro.quictt.vk.VkLoginActivity
 import com.endlessastro.quictt.vk.VkSpecCodec
 import com.endlessastro.quictt.vk.VkTokenStore
 import kotlin.math.roundToInt
@@ -91,7 +95,20 @@ fun SettingsTab(
     var vkLink by remember { mutableStateOf("") }
     var vkTokenInput by remember { mutableStateOf("") }
     var vkTokenPresent by remember { mutableStateOf(false) }
-    var showVkLogin by remember { mutableStateOf(false) }
+
+    val vkLoginLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val token = result.data?.getStringExtra(VkLoginActivity.EXTRA_TOKEN)
+        if (result.resultCode == Activity.RESULT_OK && !token.isNullOrBlank()) {
+            vkStore.save(token)
+            vkTokenPresent = true
+            vkMode = "token"
+            vkLink = ""
+            turnSource = VkSpecCodec.tokenJson(VkSpecCodec.STORED_TOKEN)
+            onMessage("Вход в VK выполнен, токен сохранён")
+        }
+    }
 
     LaunchedEffect(settings) {
         turnSource = settings.effectiveTurnSource()
@@ -107,6 +124,7 @@ fun SettingsTab(
         val vk = VkSpecCodec.parse(settings.effectiveTurnSource())
         vkMode = when {
             vk == null -> "off"
+            vk.isTeams -> "teams"
             vk.callLink.isNotEmpty() -> "hash"
             else -> "token"
         }
@@ -119,6 +137,7 @@ fun SettingsTab(
         vkMode = mode
         when (mode) {
             "off" -> if (currentIsVk) turnSource = ""
+            "teams" -> turnSource = VkSpecCodec.teamsJson()
             "hash" -> turnSource = vkLink.trim().takeIf { it.isNotEmpty() }
                 ?.let { VkSpecCodec.linkJson(it) }
                 ?: if (currentIsVk) "" else turnSource
@@ -198,7 +217,11 @@ fun SettingsTab(
 
                     Text(
                         text = if (vkSpec != null) {
-                            if (vkSpec.callLink.isNotEmpty()) "VK Calls · звонок по ссылке/хешу" else "VK Calls · токен пользователя"
+                            when {
+                                vkSpec.isTeams -> "VK Teams · анонимный гость, звонок создаётся автоматически"
+                                vkSpec.callLink.isNotEmpty() -> "VK Calls · звонок по ссылке/хешу"
+                                else -> "VK Calls · токен пользователя"
+                            }
                         } else {
                             parsedSource.summary
                         },
@@ -292,6 +315,11 @@ fun SettingsTab(
                             label = { Text("Выкл") }
                         )
                         FilterChip(
+                            selected = vkMode == "teams",
+                            onClick = { selectVkMode("teams") },
+                            label = { Text("VK Teams (авто)") }
+                        )
+                        FilterChip(
                             selected = vkMode == "hash",
                             onClick = { selectVkMode("hash") },
                             label = { Text("Ссылка / хеш звонка") }
@@ -304,6 +332,19 @@ fun SettingsTab(
                     }
 
                     when (vkMode) {
+                        "teams" -> {
+                            Text(
+                                "Анонимный гость VK Teams: приложение само регистрируется, создаёт звонок и получает TURN-учётки. Аккаунт VK, токен и хеши звонков не нужны.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "Это основной режим обхода белых списков. Учётки живут около 8 часов и обновляются автоматически.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AccentEmerald
+                            )
+                        }
+
                         "hash" -> {
                             OutlinedTextField(
                                 value = vkLink,
@@ -350,7 +391,9 @@ fun SettingsTab(
                                 }
                             } else {
                                 Button(
-                                    onClick = { showVkLogin = true },
+                                    onClick = {
+                                        vkLoginLauncher.launch(Intent(context, VkLoginActivity::class.java))
+                                    },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text("Войти в VK")
@@ -394,6 +437,28 @@ fun SettingsTab(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+
+                    if (vkMode == "teams" || vkMode == "hash" || vkMode == "token") {
+                        Button(
+                            onClick = {
+                                onSaveSettings(
+                                    turnSource,
+                                    turnProviderToken,
+                                    turnTransport,
+                                    rtpPayloadType,
+                                    turnStreams.roundToInt(),
+                                    bootstrapDnsPreset,
+                                    dnsPreset,
+                                    wifiPause,
+                                    ssids
+                                )
+                                onMessage("VK-настройки сохранены")
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Сохранить VK-настройки")
+                        }
                     }
                 }
             }
@@ -619,20 +684,5 @@ fun SettingsTab(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
             )
         }
-    }
-
-    if (showVkLogin) {
-        VkLoginDialog(
-            onDismiss = { showVkLogin = false },
-            onToken = { token ->
-                vkStore.save(token)
-                vkTokenPresent = true
-                vkMode = "token"
-                vkLink = ""
-                turnSource = VkSpecCodec.tokenJson(VkSpecCodec.STORED_TOKEN)
-                showVkLogin = false
-                onMessage("Вход в VK выполнен, токен сохранён")
-            }
-        )
     }
 }

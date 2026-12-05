@@ -265,6 +265,16 @@
 - [x] **Step 3:** `protocol.ParseVKLinks`/`ValidateVKLink` валидируют каждый элемент отдельно (токен, спрятанный в одной из строк, отклоняется), CLI `-vk-link` повторяемый, WebUI/Android — многострочные поля.
 - [x] **Step 4:** Тесты: ротация и fallback, капча-звонок в cooldown, отказ всех звонков без утечки хешей, дедупликация и лимит 16.
 
+### Task 6.8: VK Teams (анонимный гость) и исправления Android/WebUI
+**Files:** Create `core/turnvk/teams.go`, `core/turnvk/teams_test.go`, `android/.../vk/VkLoginActivity.kt`; modify `turnvk.go`, `server/api/router.go`, `webui/src/components/{ClientsTab,QrModal}.svelte`, `AppRepository.kt`, `SettingsTab.kt`, `VkSpecCodec.kt`, `TurnProviderImpl.kt`, `AndroidManifest.xml`
+
+- [x] **Step 1:** Гостевой поток VK Teams (`auth/guest -> startSession -> getAuthToken -> anonymLogin -> startConversation`) без аккаунта, токена и хеша; кэш на 2 часа, один гость/звонок на 9 потоков, бюджет 20 регистраций/10 мин и пауза после rate limit.
+- [x] **Step 2:** Маркер `vkteams` в поле `vk` профиля/настроек; Android-чип «VK Teams (авто)»; провайдер сам выбирает Teams-режим по маркеру.
+- [x] **Step 3:** Серверный `POST /api/vk/teams/call` + кнопка «Сгенерировать VK-хеш (VK Teams)» в Web UI (Клиенты и окно QR) — хеш уходит в QR, учётки не сохраняются.
+- [x] **Step 4:** Исправлен импорт профиля: `vk` из `quictt://` теперь переносится в `turnSource` (раньше сканирование QR не включало VK-режим); выбор профиля тоже подхватывает VK-список.
+- [x] **Step 5:** В карточку VK добавлена кнопка «Сохранить VK-настройки»; логин VK вынесен в отдельную `VkLoginActivity` (полноэкранный WebView) вместо Compose-диалога.
+- [x] **Step 6:** Тесты `core/turnvk` (кэш по группам, отсутствие утечек, join-хеш) и Android (`VkSpecCodec`, `ProfileUriParser`).
+
 ### Task 6.6: Тесты, документация, релиз
 - [x] `go test -race ./...`, `go vet ./...`, сборка WebUI и Android — зелёные в GitHub Actions (на коммите `b24361f`); локально пройдены `gofmt`, `go build/vet/test`, WebUI-сборка и кросс-сборки `arm64`/`armv7`/`mipsel`/`amd64`.
 - [x] Обновить `docs/TURN_PROVIDERS.md`, `README.md`, `CHANGELOG.md`; релиз [`v0.3.0`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.0) опубликован (APK, IPK, бинарники, `SHA256SUMS.txt`).

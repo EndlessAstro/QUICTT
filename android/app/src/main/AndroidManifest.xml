@@ -37,6 +37,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".vk.VkLoginActivity"
+            android:exported="false"
+            android:label="Вход в VK" />
+
         <service
             android:name=".vpn.QuicttVpnService"
             android:exported="false"

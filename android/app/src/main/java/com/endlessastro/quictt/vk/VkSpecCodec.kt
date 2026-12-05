@@ -23,6 +23,10 @@ import kotlinx.serialization.json.put
 object VkSpecCodec {
     const val STORED_TOKEN = "stored"
     const val MAX_LINKS = 16
+
+    /** Pseudo call hash that selects the anonymous VK Teams guest flow. */
+    const val TEAMS = "vkteams"
+
     private const val KEY_CALL_LINK = "vk_call_link"
     private const val KEY_CALL_LINKS = "vk_call_links"
     private const val KEY_ACCESS_TOKEN = "vk_access_token"
@@ -40,6 +44,10 @@ object VkSpecCodec {
 
         val callLinks: List<String>
             get() = splitLinks(callLink)
+
+        /** True when the spec asks for the anonymous VK Teams guest flow. */
+        val isTeams: Boolean
+            get() = callLinks.any { it.equals(TEAMS, ignoreCase = true) }
     }
 
     /** Splits a raw field into trimmed, non-empty, deduplicated links. */
@@ -84,6 +92,9 @@ object VkSpecCodec {
     fun tokenJson(accessToken: String): String = buildJsonObject {
         put(KEY_ACCESS_TOKEN, accessToken.trim())
     }.toString()
+
+    /** Settings blob for the anonymous VK Teams flow (no account, no hashes). */
+    fun teamsJson(): String = linkJson(TEAMS)
 }
 
 /** Extracts `access_token` from a VK OAuth redirect (query or fragment). */

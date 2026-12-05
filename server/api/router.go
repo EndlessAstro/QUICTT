@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/EndlessAstro/QUICTT/core/protocol"
+	"github.com/EndlessAstro/QUICTT/core/turnvk"
 	"github.com/EndlessAstro/QUICTT/server/config"
 	"github.com/EndlessAstro/QUICTT/server/daemon"
 	"github.com/EndlessAstro/QUICTT/server/ndms"
@@ -144,6 +145,7 @@ func (s *Server) buildHandler() http.Handler {
 	mux.Handle("PATCH /api/clients/{id}", s.requireAuth(http.HandlerFunc(s.handlePatchClient)))
 	mux.Handle("DELETE /api/clients/{id}", s.requireAuth(http.HandlerFunc(s.handleDeleteClient)))
 	mux.Handle("GET /api/clients/{id}/uri", s.requireAuth(http.HandlerFunc(s.handleClientURI)))
+	mux.Handle("POST /api/vk/teams/call", s.requireAuth(http.HandlerFunc(s.handleVKTeamsCall)))
 
 	mux.Handle("GET /api/network", s.requireAuth(http.HandlerFunc(s.handleGetNetwork)))
 	mux.Handle("PUT /api/network", s.requireAuth(http.HandlerFunc(s.handlePutNetwork)))
@@ -416,6 +418,31 @@ func (s *Server) handleClientURI(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":  id,
 		"uri": uri,
+	})
+}
+
+// handleVKTeamsCall mints a fresh anonymous VK Teams call and returns only its
+// join hash, so the Web UI can provision a QR code without asking the user to
+// create a call manually. TURN credentials stay on the server and are discarded.
+func (s *Server) handleVKTeamsCall(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+
+	call, err := turnvk.MintTeamsCall(ctx, turnvk.TeamsOptions{})
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	hash, err := turnvk.NormalizeCallLink(call.JoinLink)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "VK Teams вернул некорректную ссылку на звонок")
+		return
+	}
+	log.Printf("[API] minted VK Teams call for QR provisioning")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"join_link":  hash,
+		"expires_at": call.ExpiresAt.Unix(),
+		"provider":   "vk_teams",
 	})
 }
 

@@ -100,12 +100,14 @@ class TurnProviderImpl(
     fun testFetchSummary(): Result<String> = runCatching {
         val raw = fetchCredentials()
         VkSpecCodec.parse(raw)?.let { spec ->
-            return@runCatching if (spec.callLink.isNotEmpty()) {
-                val links = spec.callLinks.size
-                val suffix = if (links > 1) " (ссылок: $links)" else ""
-                "OK: VK Calls по ссылке/хешу звонка$suffix — TURN-учётки запросятся при подключении"
-            } else {
-                "OK: VK Calls по токену — звонок и TURN-учётки будут созданы при подключении"
+            return@runCatching when {
+                spec.isTeams -> "OK: VK Teams (анонимный гость) — звонок и TURN-учётки будут созданы при подключении"
+                spec.callLink.isNotEmpty() -> {
+                    val links = spec.callLinks.size
+                    val suffix = if (links > 1) " (ссылок: $links)" else ""
+                    "OK: VK Calls по ссылке/хешу звонка$suffix — TURN-учётки запросятся при подключении"
+                }
+                else -> "OK: VK Calls по токену — звонок и TURN-учётки будут созданы при подключении"
             }
         }
         if (raw.trimStart().startsWith("{")) {

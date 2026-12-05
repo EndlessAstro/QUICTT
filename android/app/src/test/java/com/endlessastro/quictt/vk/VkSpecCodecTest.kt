@@ -70,6 +70,17 @@ class VkSpecCodecTest {
     }
 
     @Test
+    fun teamsSpecRoundTrip() {
+        val spec = VkSpecCodec.parse(VkSpecCodec.teamsJson())
+        assertNotNull(spec)
+        assertTrue(spec!!.isTeams)
+        assertEquals(VkSpecCodec.TEAMS, spec.callLink)
+
+        val hashSpec = VkSpecCodec.parse("""{"vk_call_link":"abc123"}""")
+        assertFalse(hashSpec!!.isTeams)
+    }
+
+    @Test
     fun tokenJsonDoesNotLeakIntoParsedCallLink() {
         val spec = VkSpecCodec.parse(VkSpecCodec.tokenJson("secret-token-value-123456"))
         assertNotNull(spec)

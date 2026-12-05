@@ -106,7 +106,7 @@ fun VkLoginDialog(
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-private fun buildVkWebView(context: Context, onToken: (String) -> Unit): WebView {
+internal fun buildVkWebView(context: Context, onToken: (String) -> Unit): WebView {
     return WebView(context).apply {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true

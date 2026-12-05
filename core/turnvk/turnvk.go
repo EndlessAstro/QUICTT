@@ -58,6 +58,15 @@ type Config struct {
 	// Multiple links let the stream pool spread relay allocations across calls
 	// and fall back when one call is exhausted or captcha-protected.
 	CallLinks []string
+	// Teams enables the anonymous VK Teams (VK WorkSpace) guest flow: the
+	// provider registers a guest, creates its own call and reads TURN
+	// credentials from the response. No VK account, token or call link needed.
+	// It is also selected automatically when a link equals VKTeamsMarker.
+	Teams bool
+	// TeamsBase overrides the VK Teams API base URL (tests).
+	TeamsBase string
+	// TeamsOKBase overrides the OK Calls endpoint used by the Teams flow (tests).
+	TeamsOKBase string
 
 	// UserAgent overrides the HTTP User-Agent.
 	UserAgent string
@@ -154,6 +163,14 @@ type Provider struct {
 	hashMu     sync.Mutex
 	hashes     []string
 	hashHealth []hashHealth
+
+	teams            bool
+	teamsPost        teamsPostFunc
+	teamsMu          sync.Mutex
+	teamsLastFetch   time.Time
+	teamsLockedUntil time.Time
+	teamsRecent      []time.Time
+	teamsCache       map[int]teamsCacheEntry
 }
 
 type hashHealth struct {
@@ -167,8 +184,9 @@ var _ transport.MultiTurnCredentialsProvider = (*Provider)(nil)
 func New(cfg Config) (*Provider, error) {
 	cfg.AccessToken = strings.TrimSpace(cfg.AccessToken)
 	cfg.CallLink = strings.TrimSpace(cfg.CallLink)
-	if cfg.AccessToken == "" && cfg.CallLink == "" && len(cfg.CallLinks) == 0 {
-		return nil, errors.New("turnvk: нужен VK access token или ссылка на звонок")
+	teams := isTeamsConfig(cfg)
+	if !teams && cfg.AccessToken == "" && cfg.CallLink == "" && len(cfg.CallLinks) == 0 {
+		return nil, errors.New("turnvk: нужен VK access token, ссылка на звонок или режим VK Teams")
 	}
 	if cfg.UserAgent == "" {
 		cfg.UserAgent = defaultUserAgent
@@ -188,6 +206,12 @@ func New(cfg Config) (*Provider, error) {
 	if cfg.OKAPIBase == "" {
 		cfg.OKAPIBase = defaultOKAPIBase
 	}
+	if cfg.TeamsBase == "" {
+		cfg.TeamsBase = defaultTeamsBase
+	}
+	if cfg.TeamsOKBase == "" {
+		cfg.TeamsOKBase = defaultTeamsOKBase
+	}
 	if cfg.APIVersion == "" {
 		cfg.APIVersion = DefaultAPIVersion
 	}
@@ -198,7 +222,10 @@ func New(cfg Config) (*Provider, error) {
 	if p.now == nil {
 		p.now = time.Now
 	}
-	if cfg.AccessToken == "" {
+	if teams {
+		p.teams = true
+		p.teamsPost = newTeamsPostClient(cfg.UserAgent, cfg.HTTPClient)
+	} else if cfg.AccessToken == "" {
 		hashes, err := collectCallHashes(cfg)
 		if err != nil {
 			return nil, err
@@ -264,6 +291,9 @@ func (p *Provider) GetCredentialsForStream(ctx context.Context, streamID int) (t
 	}
 	if streamID <= 0 {
 		streamID = 1
+	}
+	if p.teams {
+		return p.teamsFlow(ctx, streamID)
 	}
 	if p.cfg.AccessToken != "" {
 		return p.tokenFlow(ctx)

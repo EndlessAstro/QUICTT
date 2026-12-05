@@ -1,6 +1,7 @@
 package com.endlessastro.quictt.policy
 
 import com.endlessastro.quictt.data.AppSettings
+import com.endlessastro.quictt.vk.VkSpecCodec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -104,6 +105,12 @@ class PolicySuiteTest {
         )
         val decoded = ProfileUriParser.decode(ProfileUriParser.encode(base)).getOrThrow()
         assertEquals(base.vk, decoded.vk)
+
+        val teams = base.copy(vk = VkSpecCodec.TEAMS)
+        assertEquals(
+            VkSpecCodec.TEAMS,
+            ProfileUriParser.decode(ProfileUriParser.encode(teams)).getOrThrow().vk
+        )
 
         assertTrue(
             runCatching {

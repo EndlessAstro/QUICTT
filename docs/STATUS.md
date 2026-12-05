@@ -17,6 +17,7 @@
 | **Этап 5.1** | Облачная сборка `.ipk`, Android `.apk` и Release CI | **ГОТОВО** | Создан сборщик Entware `.ipk` (`scripts/entware/build-ipk.sh`), CI `Build Android Client` (`.aar` + Gradle тесты + `.apk`) и теговый `release.yml`. |
 | **Этап 5.2** | Боевая обкатка на роутере (Entware) и телефоне | Ожидает пользователя | Установка `.ipk` / `install.sh` на роутер и проверка на мобильном устройстве. |
 | **Этап 6** | Нативная интеграция VK Calls TURN (обход белых списков) | **ГОТОВО (код), ждёт боевой проверки** | `core/turnvk` (hash/token flow, несколько звонков с ротацией и cooldown, мульти-креды на пул, gate/flood), SRTP-маскировка (32-битные сборки исправлены), Android WebView-логин + `EncryptedSharedPreferences`, `vk` в `quictt://`/QR, CLI `-vk-link` (повторяемый), документация и CHANGELOG `0.3.0`. |
+| **Этап 6.1** | VK Teams (анонимный гость) + исправления Android/WebUI | **ГОТОВО (код), ждёт CI и проверки** | `core/turnvk/teams.go` (гость VK Teams → свой звонок → TURN-учётки, без аккаунта/токена/хеша), маркер `vkteams`, серверный `POST /api/vk/teams/call` и кнопка генерации хеша в Web UI, исправлен импорт `vk` из QR в настройки, добавлена кнопка «Сохранить VK-настройки», логин VK вынесен в `VkLoginActivity`. |
 
 ---
 
@@ -41,15 +42,15 @@
 8. **VK Calls как отдельный отключаемый провайдер (Phase 6):** `core/turnvk` реализует `MultiTurnCredentialsProvider` и выдаёт отдельный набор TURN-учёток на каждый поток пула. Два режима: анонимный `hash` (ссылка/хеш звонка) и `token` (OAuth-токен пользователя через WebView + создание приватного звонка). В режиме `hash` можно указать несколько звонков: потоки распределяются round-robin, а звонок с капчей/ошибкой временно уходит в cooldown, не роняя пул. Капча решается только человеком, автосолверов нет; токен хранится в `EncryptedSharedPreferences` и не попадает в `quictt://`, QR или логи. Серверный профиль принимает только хеши/ссылки (`vk`), CLI — повторяемый `-vk-link`.
 9. **SRTP-маскировка вместо RTP v2 XOR:** `core/obfs/srtp.go` формирует SRTP-подобный пакет (16-байтный RTP-заголовок с per-packet CSRC, AES-CTR, HMAC-SHA1-80, случайный padding), режимы `audio`/`video`/`unified`. `DualConn` принимает оба формата и отвечает в формате собеседника, поэтому старые клиенты не ломаются.
 10. **Проверка перед релизом:** на Windows недоступны `-race` (нет cgo) и Android SDK; финальные `go test -race ./...` и сборка APK выполняются в GitHub Actions. VK API проверяется только на аккаунте/сети пользователя.
+11. **VK Teams как основной режим (Phase 6.1):** добавлен анонимный гостевой поток `auth/guest → startSession → getAuthToken → auth.anonymLogin → vchat.startConversation`, который не требует аккаунта VK, токена или ссылки на звонок. Один гость/звонок обслуживает 9 потоков, учётки кэшируются на 2 часа, действует бюджет 20 регистраций/10 мин. Режим кодируется маркером `vkteams` в поле `vk` (обратная совместимость схемы). Серверный `POST /api/vk/teams/call` создаёт звонок и отдаёт только его хеш для QR; TURN-учётки не сохраняются и не покидают сервер.
 
 ---
 
-## Последняя локальная проверка (2026-12-06)
+## Последняя локальная проверка (2026-12-06, Phase 6.1)
 
-- `gofmt -l .` — чисто, `go mod tidy` — без изменений.
-- `go build ./...`, `go vet ./...`, `go test -count=1 ./...` — PASS.
-- Кросс-сборка `linux/arm64`, `linux/amd64`, `linux/armv7` (GOARM=7), `linux/mipsel` (GOMIPS=softfloat) — PASS.
-- `npm run build` в `webui/` — PASS (Svelte-бандл собран в `server/api/dist`).
+- Живой прогон VK Teams из Go: `auth/guest → startSession → getAuthToken → auth.anonymLogin → vchat.startConversation` — PASS, получены `join_link` и `turn_server` (2 адреса). Секреты не логировались.
+- `gofmt -l .` — чисто, `go build ./...`, `go vet ./...`, `go test -count=1 ./...` — PASS.
+- `npm.cmd run build` в `webui/` — PASS (Svelte-бандл собран в `server/api/dist`).
 - Android-сборка и `go test -race` выполняются в GitHub Actions (локально нет Android SDK и cgo).
 - Персональные данные не добавлены: примеры только `203.0.113.10` / `myrouter.netcraze.pro`; токены VK в профили/QR/логи не попадают.
 

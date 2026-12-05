@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import QRCode from 'qrcode';
-  import { apiGet, copyToClipboard } from '../lib/api.js';
+  import { apiGet, apiPost, copyToClipboard } from '../lib/api.js';
 
   export let client = null;
   export let defaultHost = '';
@@ -12,6 +12,7 @@
   let uri = '';
   let qrSvg = '';
   let loading = false;
+  let generatingVk = false;
   let error = '';
   let copied = false;
 
@@ -48,6 +49,22 @@
       error = e.message;
     } finally {
       loading = false;
+    }
+  }
+
+  async function generateVkHash() {
+    generatingVk = true;
+    error = '';
+    try {
+      const res = await apiPost('/api/vk/teams/call', {});
+      const link = (res.join_link || '').trim();
+      if (!link) throw new Error('Сервер не вернул ссылку на звонок');
+      vkOverride = vkOverride.trim() ? `${vkOverride.trim()}\n${link}` : link;
+      await refreshURI();
+    } catch (e) {
+      error = e.message;
+    } finally {
+      generatingVk = false;
     }
   }
 
@@ -102,6 +119,17 @@
           style="resize:vertical;"
         ></textarea>
         <button type="button" class="btn btn-sm" on:click={refreshURI}>Обновить</button>
+      </div>
+      <div style="display:flex;justify-content:flex-end;margin-top:0.35rem;">
+        <button
+          type="button"
+          class="btn btn-sm"
+          disabled={generatingVk}
+          on:click={generateVkHash}
+          title="Сервер зарегистрирует гостя VK Teams, создаст звонок и подставит его хеш"
+        >
+          {generatingVk ? 'Генерация...' : 'Сгенерировать VK-хеш (VK Teams)'}
+        </button>
       </div>
     </div>
 
