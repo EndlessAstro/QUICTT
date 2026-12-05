@@ -2,6 +2,16 @@
 
 Все значимые изменения в проекте QUICTT фиксируются в этом файле в формате [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
+## [0.2.3] - 2026-12-05
+
+### Added
+- **Единое умное поле источника TURN в Android (`TurnSourceParser`, `SettingsTab`, `TurnProviderImpl`):** три отдельных поля заменены одним универсальным полем с кнопками **«Вставить»** и **«Очистить»** и живым автоопределением формата:
+  - прямые URI `turn://` / `turns://` / `turn:` и сокращённый формат `host:port:user:pass` (`-> turn://user:pass@host:port`);
+  - готовый вставленный WebRTC JSON (`{ "iceServers": [...] }`, `[...]` или `{ "urls": [...] }`);
+  - `http://` / `https://` JSON-эндпоинты (с автоматическим `GET -> POST {"ttl":3600}` fallback при HTTP `405` для Cloudflare Calls TURN);
+  - внешний `ContentProvider` (`content://<authority>/credentials`);
+  - полная обратная совместимость с сохранёнными ранее настройками через `AppSettings.effectiveTurnSource()`.
+
 ## [0.2.2] - 2026-12-05
 
 ### Added

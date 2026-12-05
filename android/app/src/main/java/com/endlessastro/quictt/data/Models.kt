@@ -25,6 +25,7 @@ data class AppSettings(
     val selectedProfileId: String? = null,
     val selectedMode: String = "direct",
     val autopilotEnabled: Boolean = false,
+    val turnSource: String = "",
     val turnUris: String = "",
     val turnProviderUrl: String = "",
     val turnProviderToken: String = "",
@@ -41,8 +42,19 @@ data class AppSettings(
 ) {
     fun effectiveEngineMode(): String = if (autopilotEnabled) "auto" else selectedMode
 
-    fun hasTurnConfigured(): Boolean =
-        turnUris.isNotBlank() || turnProviderUrl.isNotBlank() || externalTurnAuthority.isNotBlank()
+    fun effectiveTurnSource(): String {
+        val unified = turnSource.trim()
+        if (unified.isNotEmpty()) return unified
+        val legacyUris = turnUris.trim()
+        if (legacyUris.isNotEmpty()) return legacyUris
+        val legacyUrl = turnProviderUrl.trim()
+        if (legacyUrl.isNotEmpty()) return legacyUrl
+        val legacyAuthority = externalTurnAuthority.trim()
+        if (legacyAuthority.isNotEmpty()) return "content://$legacyAuthority/credentials"
+        return ""
+    }
+
+    fun hasTurnConfigured(): Boolean = effectiveTurnSource().isNotBlank()
 
     fun resolvedBootstrapDnsIp(): String = when (bootstrapDnsPreset) {
         "yandex" -> "77.88.8.8"

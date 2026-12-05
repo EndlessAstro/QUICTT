@@ -98,4 +98,49 @@ class PolicySuiteTest {
         assertEquals("1.1.1.1", AppSettings(bootstrapDnsPreset = "cloudflare").resolvedBootstrapDnsIp())
         assertEquals("8.8.8.8", AppSettings(bootstrapDnsPreset = "google").resolvedBootstrapDnsIp())
     }
+
+    @Test
+    fun turnSourceParserDetectsAllFormatsAndShorthand() {
+        assertEquals(TurnSourceKind.EMPTY, TurnSourceParser.parse("   ").kind)
+
+        val direct = TurnSourceParser.parse("turn://u:p@203.0.113.10:3478\n203.0.113.11:3478:alice:secret")
+        assertEquals(TurnSourceKind.DIRECT_URIS, direct.kind)
+        assertEquals(
+            "turn://u:p@203.0.113.10:3478\nturn://alice:secret@203.0.113.11:3478",
+            direct.normalized
+        )
+
+        val jsonObj = TurnSourceParser.parse("""{"iceServers":[{"urls":["turn:203.0.113.10:3478"]}]}""")
+        assertEquals(TurnSourceKind.INLINE_JSON, jsonObj.kind)
+
+        val http = TurnSourceParser.parse("https://example.org/api/turn-credentials")
+        assertEquals(TurnSourceKind.HTTP_ENDPOINT, http.kind)
+        assertEquals("https://example.org/api/turn-credentials", http.normalized)
+
+        val cp = TurnSourceParser.parse("content://org.example.turnprovider/credentials")
+        assertEquals(TurnSourceKind.CONTENT_PROVIDER, cp.kind)
+        assertEquals("org.example.turnprovider", cp.normalized)
+
+        assertEquals(TurnSourceKind.UNKNOWN, TurnSourceParser.parse("just some random text").kind)
+    }
+
+    @Test
+    fun appSettingsMigratesLegacyTurnFieldsToUnifiedSource() {
+        assertEquals(
+            "turn://u:p@203.0.113.10:3478",
+            AppSettings(turnSource = "turn://u:p@203.0.113.10:3478", turnUris = "old").effectiveTurnSource()
+        )
+        assertEquals(
+            "turn://legacy:p@203.0.113.10:3478",
+            AppSettings(turnUris = "turn://legacy:p@203.0.113.10:3478").effectiveTurnSource()
+        )
+        assertEquals(
+            "https://example.org/turn",
+            AppSettings(turnProviderUrl = "https://example.org/turn").effectiveTurnSource()
+        )
+        assertEquals(
+            "content://com.example.turn/credentials",
+            AppSettings(externalTurnAuthority = "com.example.turn").effectiveTurnSource()
+        )
+    }
 }

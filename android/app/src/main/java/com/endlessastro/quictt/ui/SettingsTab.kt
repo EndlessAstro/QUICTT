@@ -39,6 +39,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.endlessastro.quictt.BuildConfig
 import com.endlessastro.quictt.data.AppSettings
+import com.endlessastro.quictt.policy.TurnSourceKind
+import com.endlessastro.quictt.policy.TurnSourceParser
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -49,10 +51,8 @@ fun SettingsTab(
     turnTestStatus: String?,
     dnsTestStatus: String?,
     onSaveSettings: (
-        turnUris: String,
-        turnProviderUrl: String,
+        turnSource: String,
         turnProviderToken: String,
-        externalAuthority: String,
         turnTransport: String,
         rtpPayloadType: Int,
         turnStreams: Int,
@@ -62,20 +62,16 @@ fun SettingsTab(
         trustedSsids: String
     ) -> Unit,
     onTestTurnProvider: (
-        turnUris: String,
-        turnProviderUrl: String,
-        turnProviderToken: String,
-        externalAuthority: String
+        turnSource: String,
+        turnProviderToken: String
     ) -> Unit,
     onTestDnsPreset: (dnsPreset: String) -> Unit,
     onClearLogs: () -> Unit,
     onMessage: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
-    var turnUris by remember { mutableStateOf(settings.turnUris) }
-    var turnProviderUrl by remember { mutableStateOf(settings.turnProviderUrl) }
+    var turnSource by remember { mutableStateOf(settings.effectiveTurnSource()) }
     var turnProviderToken by remember { mutableStateOf(settings.turnProviderToken) }
-    var authority by remember { mutableStateOf(settings.externalTurnAuthority) }
     var turnTransport by remember { mutableStateOf(settings.turnTransport) }
     var rtpPayloadType by remember { mutableIntStateOf(settings.rtpPayloadType) }
     var turnStreams by remember { mutableFloatStateOf(settings.turnStreams.toFloat()) }
@@ -85,10 +81,8 @@ fun SettingsTab(
     var ssids by remember { mutableStateOf(settings.trustedSsids) }
 
     LaunchedEffect(settings) {
-        turnUris = settings.turnUris
-        turnProviderUrl = settings.turnProviderUrl
+        turnSource = settings.effectiveTurnSource()
         turnProviderToken = settings.turnProviderToken
-        authority = settings.externalTurnAuthority
         turnTransport = settings.turnTransport
         rtpPayloadType = settings.rtpPayloadType
         turnStreams = settings.turnStreams.toFloat()
@@ -97,6 +91,8 @@ fun SettingsTab(
         wifiPause = settings.wifiAutoPauseEnabled
         ssids = settings.trustedSsids
     }
+
+    val parsedSource = remember(turnSource) { TurnSourceParser.parse(turnSource) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -107,7 +103,7 @@ fun SettingsTab(
             Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Шаблоны провайдеров TURN (RFC 5766 / WebRTC)",
+                        "Источник TURN (одно поле — любой формат)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -118,76 +114,91 @@ fun SettingsTab(
                     ) {
                         AssistChip(
                             onClick = {
-                                turnUris = "turn://user:pass@203.0.113.10:3478"
-                                turnProviderUrl = ""
+                                turnSource = "turn://user:pass@203.0.113.10:3478"
                                 onMessage("Шаблон coturn / VPS подставлен — замените user:pass и IP")
                             },
                             label = { Text("Свой coturn / VPS") }
                         )
                         AssistChip(
                             onClick = {
-                                turnUris = ""
-                                turnProviderUrl = "https://rtc.live.cloudflare.com/v1/turn/keys/<KEY_ID>/credentials/generate-ice-servers"
+                                turnSource = "https://rtc.live.cloudflare.com/v1/turn/keys/<KEY_ID>/credentials/generate-ice-servers"
                                 onMessage("Укажите ключ Cloudflare Calls TURN и Bearer-токен")
                             },
                             label = { Text("Cloudflare TURN") }
                         )
                         AssistChip(
                             onClick = {
-                                turnUris = ""
-                                turnProviderUrl = "https://example.org/api/turn-credentials"
-                                onMessage("Укажите свой HTTPS-адрес с ответом iceServers / urls")
+                                turnSource = """{"iceServers":[{"urls":["turn:203.0.113.10:3478"],"username":"u","credential":"p"}]}"""
+                                onMessage("Подставлен шаблон WebRTC iceServers JSON")
                             },
-                            label = { Text("HTTP WebRTC JSON") }
+                            label = { Text("WebRTC JSON") }
                         )
                         AssistChip(
                             onClick = {
-                                turnUris = ""
-                                turnProviderUrl = ""
-                                authority = "org.example.quictt.turnprovider"
-                                onMessage("Укажите authority установленного плагина ContentProvider")
+                                turnSource = "content://org.example.quictt.turnprovider/credentials"
+                                onMessage("Укажите authority внешнего плагина ContentProvider")
                             },
-                            label = { Text("Плагин ContentProvider") }
+                            label = { Text("ContentProvider") }
                         )
                     }
 
                     OutlinedTextField(
-                        value = turnUris,
-                        onValueChange = { turnUris = it },
-                        label = { Text("Прямые адреса turn:// или turn: (по одному в строке)") },
+                        value = turnSource,
+                        onValueChange = { turnSource = it },
+                        label = { Text("Вставьте turn://, HTTPS-ссылку, host:port:user:pass, JSON или content://") },
                         placeholder = { Text("turn://user:pass@203.0.113.10:3478") },
                         minLines = 2,
-                        maxLines = 4,
+                        maxLines = 5,
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    OutlinedTextField(
-                        value = turnProviderUrl,
-                        onValueChange = { turnProviderUrl = it },
-                        label = { Text("HTTP/HTTPS JSON эндпоинт TURN (iceServers / urls)") },
-                        placeholder = { Text("https://example.org/api/turn-credentials") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                    Text(
+                        text = parsedSource.summary,
+                        color = when (parsedSource.kind) {
+                            TurnSourceKind.DIRECT_URIS,
+                            TurnSourceKind.INLINE_JSON,
+                            TurnSourceKind.HTTP_ENDPOINT,
+                            TurnSourceKind.CONTENT_PROVIDER -> AccentEmerald
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        style = MaterialTheme.typography.bodySmall
                     )
 
-                    if (turnProviderUrl.isNotBlank()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = {
+                                val clip = clipboard.getText()?.text?.trim().orEmpty()
+                                if (clip.isEmpty()) {
+                                    onMessage("Буфер обмена пуст")
+                                } else {
+                                    turnSource = clip
+                                    onMessage("Вставлено: ${TurnSourceParser.parse(clip).summary}")
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Вставить", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                turnSource = ""
+                                turnProviderToken = ""
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Очистить", maxLines = 1)
+                        }
+                    }
+
+                    if (parsedSource.kind == TurnSourceKind.HTTP_ENDPOINT) {
                         OutlinedTextField(
                             value = turnProviderToken,
                             onValueChange = { turnProviderToken = it },
-                            label = { Text("Bearer-токен для HTTP провайдера (если нужен)") },
+                            label = { Text("Bearer-токен (если требуется для HTTPS-эндпоинта)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-
-                    OutlinedTextField(
-                        value = authority,
-                        onValueChange = { authority = it },
-                        label = { Text("Внешний Android ContentProvider (опционально)") },
-                        placeholder = { Text("com.example.turnprovider") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
 
                     turnTestStatus?.let { status ->
                         Text(
@@ -199,10 +210,10 @@ fun SettingsTab(
                     }
 
                     OutlinedButton(
-                        onClick = { onTestTurnProvider(turnUris, turnProviderUrl, turnProviderToken, authority) },
+                        onClick = { onTestTurnProvider(turnSource, turnProviderToken) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Проверить TURN-провайдер")
+                        Text("Проверить TURN-источник")
                     }
                 }
             }
@@ -323,10 +334,8 @@ fun SettingsTab(
                         Button(
                             onClick = {
                                 onSaveSettings(
-                                    turnUris,
-                                    turnProviderUrl,
+                                    turnSource,
                                     turnProviderToken,
-                                    authority,
                                     turnTransport,
                                     rtpPayloadType,
                                     turnStreams.roundToInt(),
@@ -364,10 +373,8 @@ fun SettingsTab(
                         Switch(checked = wifiPause, onCheckedChange = {
                             wifiPause = it
                             onSaveSettings(
-                                turnUris,
-                                turnProviderUrl,
+                                turnSource,
                                 turnProviderToken,
-                                authority,
                                 turnTransport,
                                 rtpPayloadType,
                                 turnStreams.roundToInt(),

@@ -106,10 +106,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveAdvancedSettings(
-        turnUris: String,
-        turnProviderUrl: String,
+        turnSource: String,
         turnProviderToken: String,
-        externalAuthority: String,
         turnTransport: String,
         rtpPayloadType: Int,
         turnStreams: Int,
@@ -120,10 +118,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         repo.updateSettings {
             it.copy(
-                turnUris = turnUris.trim(),
-                turnProviderUrl = turnProviderUrl.trim(),
+                turnSource = turnSource.trim(),
+                turnUris = "",
+                turnProviderUrl = "",
                 turnProviderToken = turnProviderToken.trim(),
-                externalTurnAuthority = externalAuthority.trim(),
+                externalTurnAuthority = "",
                 turnTransport = turnTransport,
                 rtpPayloadType = rtpPayloadType,
                 turnStreams = turnStreams.coerceIn(1, 12),
@@ -171,17 +170,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun testTurnProvider(
-        turnUris: String,
-        turnProviderUrl: String,
-        turnProviderToken: String,
-        externalAuthority: String
+        turnSource: String,
+        turnProviderToken: String
     ) {
         repo.updateSettings {
             it.copy(
-                turnUris = turnUris.trim(),
-                turnProviderUrl = turnProviderUrl.trim(),
+                turnSource = turnSource.trim(),
+                turnUris = "",
+                turnProviderUrl = "",
                 turnProviderToken = turnProviderToken.trim(),
-                externalTurnAuthority = externalAuthority.trim()
+                externalTurnAuthority = ""
             )
         }
         _turnTestStatus.value = "Проверка..."

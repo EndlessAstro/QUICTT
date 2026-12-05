@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.Bundle
 import com.endlessastro.quictt.core.mobile.TurnProvider
 import com.endlessastro.quictt.data.AppRepository
+import com.endlessastro.quictt.policy.TurnSourceKind
+import com.endlessastro.quictt.policy.TurnSourceParser
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -28,10 +30,11 @@ private data class NormalizedTurnPayload(
 
 /**
  * Clean RFC 5766 / WebRTC ICE TURN credential provider bridge.
- * Resolution order:
- * 1) Direct RFC 5766 / RFC 7065 URIs (turn:// or turn:host:port?transport=udp).
- * 2) User-configured HTTP/HTTPS JSON TURN / WebRTC iceServers endpoint.
- * 3) Optional external Android ContentProvider plugin authority (content://<authority>/credentials).
+ * Automatically dispatches the unified `effectiveTurnSource()` string:
+ * - DIRECT_URIS: `turn://...`, `turns://...`, `turn:...`, or `host:port:user:pass`
+ * - INLINE_JSON: WebRTC `iceServers` JSON (`{...}` or `[...]`) or flat `urls` JSON
+ * - HTTP_ENDPOINT: `http://` / `https://` JSON endpoint (tries GET, falls back to POST on HTTP 405)
+ * - CONTENT_PROVIDER: `content://<authority>/credentials` external Android plugin
  */
 class TurnProviderImpl(
     private val context: Context,
@@ -42,55 +45,15 @@ class TurnProviderImpl(
 
     override fun fetchCredentials(): String {
         val settings = repo.settings.value
-
-        val directUris = settings.turnUris.trim()
-        if (directUris.isNotEmpty()) {
-            return directUris
+        val parsed = TurnSourceParser.parse(settings.effectiveTurnSource())
+        return when (parsed.kind) {
+            TurnSourceKind.EMPTY -> error("TURN не настроен: вставьте ссылку или JSON в разделе «Настройки»")
+            TurnSourceKind.DIRECT_URIS -> parsed.normalized
+            TurnSourceKind.INLINE_JSON -> normalizeAnyJsonOrUri(parsed.normalized)
+            TurnSourceKind.HTTP_ENDPOINT -> fetchFromHttpEndpoint(parsed.normalized, settings.turnProviderToken.trim())
+            TurnSourceKind.CONTENT_PROVIDER -> fetchFromContentProvider(parsed.normalized, settings.resolvedBootstrapDnsIp())
+            TurnSourceKind.UNKNOWN -> error(parsed.summary)
         }
-
-        val httpUrl = settings.turnProviderUrl.trim()
-        if (httpUrl.isNotEmpty()) {
-            return fetchFromHttpEndpoint(httpUrl, settings.turnProviderToken.trim())
-        }
-
-        val authority = settings.externalTurnAuthority.trim()
-        if (authority.isNotEmpty()) {
-            val uri = Uri.parse("content://$authority/credentials")
-            val extras = Bundle().apply {
-                val dns = settings.resolvedBootstrapDnsIp()
-                if (dns.isNotEmpty()) {
-                    putString("bootstrap_dns", dns)
-                }
-            }
-            runCatching {
-                val res: Bundle? = context.contentResolver.call(uri, "get_credentials", null, extras)
-                val credsJson = res?.getString("credentials_json")
-                if (!credsJson.isNullOrBlank()) {
-                    return normalizeAnyJsonOrUri(credsJson)
-                }
-            }
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val jsonIdx = cursor.getColumnIndex("credentials_json")
-                    if (jsonIdx >= 0) {
-                        val jsonVal = cursor.getString(jsonIdx)
-                        if (!jsonVal.isNullOrBlank()) {
-                            return normalizeAnyJsonOrUri(jsonVal)
-                        }
-                    }
-                    val uriIdx = cursor.getColumnIndex("turn_uri")
-                    if (uriIdx >= 0) {
-                        val uriVal = cursor.getString(uriIdx)
-                        if (!uriVal.isNullOrBlank()) {
-                            return uriVal
-                        }
-                    }
-                }
-            }
-            error("Внешний провайдер '$authority' не вернул TURN-учётки")
-        }
-
-        error("TURN не настроен: укажите URI turn://, URL провайдера или ContentProvider в Настройках")
     }
 
     fun testFetchSummary(): Result<String> = runCatching {
@@ -104,24 +67,83 @@ class TurnProviderImpl(
         }
     }
 
+    private fun fetchFromContentProvider(authority: String, bootstrapDns: String): String {
+        val uri = Uri.parse("content://$authority/credentials")
+        val extras = Bundle().apply {
+            if (bootstrapDns.isNotEmpty()) {
+                putString("bootstrap_dns", bootstrapDns)
+            }
+        }
+        runCatching {
+            val res: Bundle? = context.contentResolver.call(uri, "get_credentials", null, extras)
+            val credsJson = res?.getString("credentials_json")
+            if (!credsJson.isNullOrBlank()) {
+                return normalizeAnyJsonOrUri(credsJson)
+            }
+        }
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val jsonIdx = cursor.getColumnIndex("credentials_json")
+                if (jsonIdx >= 0) {
+                    val jsonVal = cursor.getString(jsonIdx)
+                    if (!jsonVal.isNullOrBlank()) {
+                        return normalizeAnyJsonOrUri(jsonVal)
+                    }
+                }
+                val uriIdx = cursor.getColumnIndex("turn_uri")
+                if (uriIdx >= 0) {
+                    val uriVal = cursor.getString(uriIdx)
+                    if (!uriVal.isNullOrBlank()) {
+                        return uriVal
+                    }
+                }
+            }
+        }
+        error("Внешний провайдер '$authority' не вернул TURN-учётки")
+    }
+
     private fun fetchFromHttpEndpoint(urlStr: String, bearerToken: String): String {
+        val (code, body) = executeHttpRequest(urlStr, "GET", bearerToken)
+        if (code == 405) {
+            val (postCode, postBody) = executeHttpRequest(urlStr, "POST", bearerToken, """{"ttl":3600}""")
+            if (postCode !in 200..299) {
+                error("TURN endpoint HTTP $postCode (POST): ${postBody.take(120)}")
+            }
+            return normalizeAnyJsonOrUri(postBody)
+        }
+        if (code !in 200..299) {
+            error("TURN endpoint HTTP $code: ${body.take(120)}")
+        }
+        return normalizeAnyJsonOrUri(body)
+    }
+
+    private fun executeHttpRequest(
+        urlStr: String,
+        method: String,
+        bearerToken: String,
+        jsonBody: String? = null
+    ): Pair<Int, String> {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
+            requestMethod = method
             connectTimeout = 6_000
             readTimeout = 6_000
             setRequestProperty("Accept", "application/json")
             if (bearerToken.isNotEmpty()) {
                 setRequestProperty("Authorization", "Bearer $bearerToken")
             }
+            if (jsonBody != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
         }
         try {
+            if (jsonBody != null) {
+                conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+            }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            if (code !in 200..299) {
-                error("TURN endpoint HTTP $code: ${body.take(120)}")
-            }
-            return normalizeAnyJsonOrUri(body)
+            return code to body
         } finally {
             conn.disconnect()
         }
@@ -129,39 +151,20 @@ class TurnProviderImpl(
 
     private fun normalizeAnyJsonOrUri(raw: String): String {
         val trimmed = raw.trim()
-        if (!trimmed.startsWith("{")) {
+        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
             return trimmed
         }
+        if (trimmed.startsWith("[")) {
+            val arr = json.parseToJsonElement(trimmed) as? JsonArray
+                ?: error("Некорректный JSON-массив iceServers")
+            return extractFromIceServersArray(arr, ttl = 3600)
+        }
         val root = json.parseToJsonElement(trimmed).jsonObject
-        // Standard WebRTC iceServers wrapper: {"iceServers":[{"urls":[...],"username":"...","credential":"..."}]}
         val iceServers = root["iceServers"] as? JsonArray
         if (iceServers != null) {
-            val urls = mutableListOf<String>()
-            var username = ""
-            var password = ""
-            for (el in iceServers) {
-                val obj = el as? JsonObject ?: continue
-                val uEl = obj["urls"]
-                val serverUrls = when (uEl) {
-                    is JsonArray -> uEl.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                    is JsonPrimitive -> listOfNotNull(uEl.contentOrNull)
-                    else -> emptyList()
-                }.filter { it.startsWith("turn:", ignoreCase = true) || it.startsWith("turns:", ignoreCase = true) }
-
-                if (serverUrls.isEmpty()) continue
-                urls.addAll(serverUrls)
-                if (username.isEmpty()) {
-                    username = obj["username"]?.jsonPrimitive?.contentOrNull ?: ""
-                }
-                if (password.isEmpty()) {
-                    password = obj["credential"]?.jsonPrimitive?.contentOrNull
-                        ?: obj["password"]?.jsonPrimitive?.contentOrNull ?: ""
-                }
-            }
-            require(urls.isNotEmpty()) { "В ответе iceServers не найдено адресов turn:/turns:" }
             val ttl = root["ttl"]?.jsonPrimitive?.intOrNull
                 ?: root["ttl_sec"]?.jsonPrimitive?.intOrNull ?: 3600
-            return json.encodeToString(NormalizedTurnPayload(urls, username, password, ttl))
+            return extractFromIceServersArray(iceServers, ttl)
         }
 
         // Flat JSON object {"urls":[...], "username":"...", "password":"..."}
@@ -175,5 +178,32 @@ class TurnProviderImpl(
             ?: root["credential"]?.jsonPrimitive?.contentOrNull ?: ""
         val ttl = root["ttl_sec"]?.jsonPrimitive?.intOrNull ?: 3600
         return json.encodeToString(NormalizedTurnPayload(flatUrls, user, pass, ttl))
+    }
+
+    private fun extractFromIceServersArray(iceServers: JsonArray, ttl: Int): String {
+        val urls = mutableListOf<String>()
+        var username = ""
+        var password = ""
+        for (el in iceServers) {
+            val obj = el as? JsonObject ?: continue
+            val uEl = obj["urls"]
+            val serverUrls = when (uEl) {
+                is JsonArray -> uEl.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                is JsonPrimitive -> listOfNotNull(uEl.contentOrNull)
+                else -> emptyList()
+            }.filter { it.startsWith("turn:", ignoreCase = true) || it.startsWith("turns:", ignoreCase = true) }
+
+            if (serverUrls.isEmpty()) continue
+            urls.addAll(serverUrls)
+            if (username.isEmpty()) {
+                username = obj["username"]?.jsonPrimitive?.contentOrNull ?: ""
+            }
+            if (password.isEmpty()) {
+                password = obj["credential"]?.jsonPrimitive?.contentOrNull
+                    ?: obj["password"]?.jsonPrimitive?.contentOrNull ?: ""
+            }
+        }
+        require(urls.isNotEmpty()) { "В ответе iceServers не найдено адресов turn:/turns:" }
+        return json.encodeToString(NormalizedTurnPayload(urls, username, password, ttl))
     }
 }
