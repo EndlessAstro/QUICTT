@@ -41,7 +41,7 @@ jobs:
 
       - name: Check shell scripts for CRLF line endings
         run: |
-          if grep -rn $'\r' scripts/entware/ scripts/build-server.sh; then
+          if grep -rn $'\r' scripts/entware/ scripts/build-server.sh scripts/build-android-aar.sh; then
             echo "CRLF line endings detected in shell scripts"
             exit 1
           fi
@@ -67,4 +67,4 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run shellcheck
-        run: shellcheck -S warning scripts/entware/install.sh scripts/entware/uninstall.sh scripts/entware/S99quictt scripts/entware/netfilter-hook.sh scripts/build-server.sh
+        run: shellcheck -S warning scripts/entware/install.sh scripts/entware/uninstall.sh scripts/entware/S99quictt scripts/entware/netfilter-hook.sh scripts/entware/build-ipk.sh scripts/build-server.sh scripts/build-android-aar.sh

@@ -2,43 +2,45 @@
 
 # QUICTT
 
-**L3 VPN-туннель поверх QUIC (RFC 9000 / RFC 9221) с поддержкой прямого обфусцированного UDP и многопоточных TURN-релеев**
-
-<sub>Linux · Entware / NDMS · Android (в разработке)</sub>
+<strong>L3 VPN-туннель поверх QUIC (RFC 9000 / RFC 9221) с прямым обфусцированным UDP и пулом TURN-релеев.</strong>
+<br/>
+<sub>Entware (aarch64, mipsel, armv7, x64) · Linux VPS · Android</sub>
 
 <br/>
 
 [![Guard](https://github.com/EndlessAstro/QUICTT/actions/workflows/guard.yml/badge.svg)](https://github.com/EndlessAstro/QUICTT/actions/workflows/guard.yml)
 [![Checking & Tests](https://github.com/EndlessAstro/QUICTT/actions/workflows/ci.yml/badge.svg)](https://github.com/EndlessAstro/QUICTT/actions/workflows/ci.yml)
 [![WebUI Build & Check](https://github.com/EndlessAstro/QUICTT/actions/workflows/webui.yml/badge.svg)](https://github.com/EndlessAstro/QUICTT/actions/workflows/webui.yml)
-[![Build Entware & VPS Binaries](https://github.com/EndlessAstro/QUICTT/actions/workflows/build-entware.yml/badge.svg)](https://github.com/EndlessAstro/QUICTT/actions/workflows/build-entware.yml)
+[![Build Entware packages](https://github.com/EndlessAstro/QUICTT/actions/workflows/build-entware.yml/badge.svg)](https://github.com/EndlessAstro/QUICTT/actions/workflows/build-entware.yml)
+[![Build Android Client](https://github.com/EndlessAstro/QUICTT/actions/workflows/build-android.yml/badge.svg)](https://github.com/EndlessAstro/QUICTT/actions/workflows/build-android.yml)
 [![Security & Vulncheck](https://github.com/EndlessAstro/QUICTT/actions/workflows/security.yml/badge.svg)](https://github.com/EndlessAstro/QUICTT/actions/workflows/security.yml)
-[![Go](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 <p>
-  <a href="#обзор-и-архитектура">Обзор и архитектура</a> ·
-  <a href="#технические-возможности">Технические возможности</a> ·
-  <a href="#поддерживаемые-платформы">Платформы</a> ·
-  <a href="#установка-и-запуск">Установка и запуск</a> ·
-  <a href="#сборка-и-тестирование-из-исходников">Сборка и тесты</a> ·
-  <a href="#структура-репозитория-и-документация">Документация</a>
+  <a href="#как-это-работает">Как это работает</a> ·
+  <a href="#возможности">Возможности</a> ·
+  <a href="#установка-в-entware">Установка в Entware</a> ·
+  <a href="#установка-на-linux-vps">Linux VPS</a> ·
+  <a href="#android-клиент">Android-клиент</a> ·
+  <a href="#сборка-из-исходников">Сборка</a> ·
+  <a href="#ссылки-и-лицензия">Документация</a>
 </p>
 
 </div>
 
+**QUICTT** (*QUIC + TURN Tunnel*) — открытый L3 IP-туннель на Go, инкапсулирующий сетевой трафик уровня `TUN` в ненадёжные дейтаграммы **QUIC RFC 9221** поверх единого канала TLS 1.3 (ALPN `quictt/1`) со встроенным веб-интерфейсом на роутере (порт `2223`) и нативным Android-клиентом (Kotlin + Jetpack Compose + `gomobile`). На роутерах проект устанавливается **исключительно пакетом или скриптом в среду Entware (`/opt`)**.
+
 ---
 
-## Обзор и архитектура
-
-**QUICTT** (*QUIC + TURN Tunnel*) — L3 IP-туннель на Go, инкапсулирующий трафик сетевого интерфейса `TUN` в ненадёжные дейтаграммы **QUIC RFC 9221** поверх единого зашифрованного канала TLS 1.3 (ALPN `quictt/1`) с надёжным управляющим потоком `Stream 0`.
+## Как это работает
 
 ```text
 +-----------------------------------------------------------------------+
-| Клиент (Go ClientEngine / мобильный TUN)                              |
-|  - L3 TUN -> 1-байтный заголовок кадра (0x01 IP, 0x02/0x03 Liveness)   |
-|  - Режим direct: ChaCha20-Poly1305 AEAD + стартовый jitter-padding     |
-|  - Режим turn:   пул 4-8 потоков TURN (RFC 5766) + RTP v2 XOR-обёртка  |
+| Android-клиент (Kotlin + Compose + core/mobile gomobile .aar)         |
+|  - VpnService TUN -> 1-байтный кадр (0x01 IP, 0x02/0x03 Liveness)     |
+|  - direct: ChaCha20-Poly1305 AEAD + handshake jitter padding          |
+|  - turn:   пул 4-8 потоков TURN (RFC 5766) + RTP v2 XOR-обёртка       |
+|  - auto:   автопереключение + stateless эхо-проба 0x04 прямого канала |
 +-------------------+-----------------------------------+---------------+
                     |                                   |
         [Прямой канал UDP]                 [TURN-реле (RFC 5766)]
@@ -47,69 +49,81 @@
                                       |
                                       v
 +-----------------------------------------------------------------------+
-| Сервер QUICTT (UDP :56000, DualConn)                                  |
-|  - Одновременный приём direct AEAD и TURN-RTP на одном сокете         |
-|  - Тихий отброс неаутентифицированных/искажённых дейтаграмм (0 байт)  |
-|  - Мультиплексирование клиентов по IP подсети (по умолчанию 10.77.0.0/24)
+| Сервер quictt-server (UDP :56000 DualConn + Web UI :2223)             |
+|  - Приём direct AEAD, TURN-RTP и 0x04 эхо-проб на одном сокете        |
+|  - Тихий отброс неаутентифицированных/искажённых UDP-пакетов (0 байт) |
+|  - Мультиплексирование клиентов в виртуальной подсети 10.77.0.0/24    |
 +-------------------------------------+---------------------------------+
                                       |
                                       v
 +-----------------------------------------------------------------------+
 | Системный интерфейс уровня L3                                         |
-|  - Linux VPS:  TUN-интерфейс (quictt0, без CGO, netlink/ioctl)        |
-|  - NDMS/Entware: автопоиск свободного OpkgTunX, тег описания (QUICTT) |
-|  -> Таблица маршрутизации / NAT / политики маршрутизации / netfilter  |
+|  - Entware на роутере: автопоиск свободного OpkgTunX через RCI (79),  |
+|    присвоение тега (по умолчанию QUICTT), MSS clamping и netfilter.d  |
+|  - Linux VPS: чистый TUN-интерфейс (quictt0, netlink/ioctl без CGO)   |
 +-----------------------------------------------------------------------+
 ```
 
-### Выбор транспортной модели
-
-1. **QUIC RFC 9221 Datagrams вместо TCP-туннелей:** внутренние TCP-соединения не попадают в двойное управление окном перегрузки и head-of-line blocking на уровне транспортного потока, сохраняя контроль перегрузки BBR/CUBIC и аутентифицированное шифрование TLS 1.3.
-2. **Прямой L3-туннель внутри QUIC вместо WireGuard-over-DTLS:** исключается двойное шифрование полезной нагрузки и дублирование state-машин keepalive; при `MTU = 1280` итоговый внешний UDP-пакет с учётом 28-байтного AEAD-оверхеда (~1370 байт) укладывается в стандартный Ethernet PMTU 1500 без IP-фрагментации.
-3. **Разделение плоскостей управления и данных:** авторизация, выдача конфигурации интерфейса (`10.77.0.x`, DNS, MTU) и диагностические запросы выполняются по надёжному потоку `Stream 0`, а пересылка IP-пакетов и зондов живости — через QUIC Datagrams.
+1. **QUIC RFC 9221 Datagrams без TCP-over-TCP:** внутренние соединения не попадают в двойное управление окном перегрузки и head-of-line blocking на уровне транспортного потока, сохраняя контроль перегрузки BBR/CUBIC и аутентифицированное шифрование TLS 1.3.
+2. **Один криптографический слой вместо WireGuard-over-DTLS:** при `TUN MTU = 1280` внешний AEAD-пакет (~1370 байт с учётом 28-байтного оверхеда `ChaCha20-Poly1305`) гарантированно укладывается в Ethernet PMTU 1500 без IP-фрагментации.
+3. **Разделение плоскостей управления и данных:** авторизация, выдача IP/DNS/MTU и диагностические запросы идут по надёжному потоку `Stream 0`, а L3-пакеты и зонды живости — в ненадёжных QUIC-дейтаграммах.
 
 ---
 
-## Технические возможности
+## Возможности
 
-- **Единый UDP-приёмник (`DualConn`, порт `56000` по умолчанию):** сервер одновременно обслуживает прямое соединение (`direct`, ключ `K_obfs`, выводимый через HKDF-SHA256 + `ChaCha20-Poly1305`) и TURN-инкапсуляцию (12-байтный заголовок RTP v2 с динамическим XOR-маскированием QUIC-заголовков). Пакеты, не прошедшие проверку ключа или минимальной длины, отбрасываются без отправки ответа (anti-probing).
-- **Двусторонний планировщик живости (`0x02` / `0x03`) и защита от сна ОС:** клиент с настраиваемым джиттером (`8–14 с` в активном состоянии, `20–30 с` в фоне) отправляет дейтаграмму `FRAME_NOISE_PING`, сервер обязан ответить `FRAME_NOISE_PONG`. При обнаружении скачка системных часов (`freezeGap > 5 с`, характерно для Android Doze) таймеры простоя обнуляются и потокам выдаётся окно `5 с` на восстановление без ложного разрыва сессии.
-- **Оптимизированный пул TURN-аллокаций (`4–8` потоков) с 5-tuple flow pinning:** вместо распыления пакетов по десяткам неуправляемых сокетов каждый TCP/UDP-поток из `TUN` привязывается по 5-tuple к каналу с минимальным рейтингом `ewma_rtt_ms + consecutive_misses * 500`. При деградации потока затронутые соединения переносятся на здоровый канал без сброса виртуального IP и пересоздания `TUN`. Аллокации TURN ограничены глобальным интервалом (`allocateGate >= 200 мс`).
-- **Аутентификация по SHA-256 пину сертификата (`cert_pin`):** клиент проверяет отпечаток самоподписанного ECDSA-сертификата сервера из профиля `quictt://` без обращения к внешним УЦ и без раскрытия целевого домена в открытом SNI.
-- **Управляемый выбор транспорта:** детерминированные ручные режимы `direct` и `turn`, а также опциональный отключаемый режим `auto` (`ModeAuto`).
-- **Интеграция с роутерами NDMS (Entware) и Linux VPS:** при отсутствии флага `-no-ndms` сервер обращается к локальному RCI (`http://127.0.0.1:79/rci/`), находит первый свободный индекс `OpkgTunX`, задаёт ему настраиваемый тег (`description`, по умолчанию `QUICTT`), настраивает IP-адрес, `ip tcp adjust-mss pmtu` и firewall ACL. Идемпотентный хук `/opt/etc/ndm/netfilter.d/100-quictt.sh` восстанавливает правила NAT/FORWARD после переинициализации таблиц прошивкой.
-- **Изолированная граница провайдеров TURN (`TurnCredentialsProvider`):** ядро и сервер поддерживают стандартный RFC 5766 URI (`turn://`) и предоставляют чёткий интерфейс для подключения внешних источников временных учётных данных без включения проприетарных или недокументированных API-клиентов в состав проекта.
-
----
-
-## Поддерживаемые платформы
-
-| Целевая среда | Архитектура | Артефакт / компонент | Статус |
-| :--- | :--- | :--- | :--- |
-| **Linux / Entware ARM64** (NDMS 5.2+ и одноплатники) | `linux/arm64` | `quictt-server-linux-arm64` + RCI `OpkgTun` | Поддерживается |
-| **Linux / Entware ARMv7** | `linux/armv7` | `quictt-server-linux-armv7` | Поддерживается |
-| **Linux / Entware MIPS (softfloat)** | `linux/mipsel` | `quictt-server-linux-mipsel-softfloat` (`GOMEMLIMIT=28MiB`) | Поддерживается |
-| **Linux VPS / серверы x86_64** | `linux/amd64` | `quictt-server-linux-amd64` (`-no-ndms`) | Поддерживается |
-| **Встроенный Web UI роутера (порт `2223`)** | Svelte + Vite (`go:embed`) | Встроен в `quictt-server` | Поддерживается |
-| **Android-клиент** | Kotlin + Jetpack Compose + `gomobile` `.aar` | APK (ARM64 / ARMv7 / Universal) | В разработке (Этап 4) |
+- **Единый UDP-приёмник (`DualConn`, порт `56000`):** сервер одновременно обслуживает прямое подключение (`direct`, `HKDF-SHA256` + `ChaCha20-Poly1305`), обёртку RTP v2 через TURN (`turn`) и безсессионные эхо-пробы прямого пути (`0x04`/`0x05`). Неаутентифицированные пакеты отбрасываются с `0` байтами ответа (anti-probing).
+- **Двусторонний планировщик живости (`0x02`/`0x03`) и защита от Android Doze:** интервалы проверки `8–14 с` (экран включён) и `20–30 с` (экран выключен). При скачке системных часов (`freezeGap > 5 с`) счётчики простоя сбрасываются и потокам выдаётся 5-секундное окно восстановления без ложного разрыва сессии.
+- **Пул TURN-потоков (`4–8` каналов) с 5-tuple flow pinning:** каждый поток трафика закрепляется по 5-tuple за каналом с наилучшим рейтингом `ewma_rtt_ms + consecutive_misses * 500`. При деградации канала соединения мгновенно переносятся на здоровый путь без пересоздания `TUN`. Параллельные аллокации ограничиваются `allocateGate >= 200 мс`.
+- **Ручной выбор и настраиваемый `Автопилот`:** явная фиксация режимов `direct` и `turn`, а также отключаемый `auto` с гистерезисом переключения, cooldown-интервалом, фильтрацией отсутствия физической сети и фоновой проверкой возврата на прямой путь пакетами `0x04`.
+- **Работа внутри Entware на роутере и на Linux VPS:** в Entware (`/opt`) демон через локальный RCI роутера (`http://127.0.0.1:79/rci/`) выделяет первый свободный интерфейс `OpkgTunX`, задаёт ему настраиваемый тег описания (`-tag`, по умолчанию **`QUICTT`**), настраивает адрес, `ip tcp adjust-mss pmtu` и правила доступа, чтобы интерфейс можно было выбирать в системных политиках маршрутизации и внешних модулях policy routing.
+- **Встроенный Web UI (порт `2223`):** панель на Svelte + Vite вшита в бинарник `quictt-server` через `go:embed` — живой график трафика, список активных сессий, генерация ссылок `quictt://` и QR-кодов, изменение тега интерфейса и проверка обновлений на GitHub Releases.
+- **Чистая граница провайдеров TURN (`TurnCredentialsProvider`):** стандартный RFC 5766 `turn://` / `turns://` работает из коробки; на Android дополнительно предусмотрен внешний слот `ContentProvider` без включения закрытых API-клиентов или скрейперов.
 
 ---
 
-## Установка и запуск
+## Установка в Entware
 
-### На роутер (Entware / NDMS)
+Требуется установленный **Entware** (`/opt`) и архитектура `aarch64`, `mipsel`, `armv7` или `x64`. На маломощных роутерах скрипт автозапуска `/opt/etc/init.d/S99quictt` автоматически включает `GOMEMLIMIT=28MiB` при объёме ОЗУ `< 256 МБ`.
 
-Автоматическая установка с определением архитектуры (`aarch64`, `mipsel`, `armv7`, `x86_64`), проверкой `SHA256SUMS.txt`, регистрацией службы `/opt/etc/init.d/S99quictt` и netfilter-хука:
+### Вариант 1: пакет `.ipk` через `opkg` (рекомендуется)
+
+Скачайте `.ipk` для вашей архитектуры из [GitHub Releases](https://github.com/EndlessAstro/QUICTT/releases) и установите пакет в Entware:
+
+```sh
+curl -L -O https://github.com/EndlessAstro/QUICTT/releases/download/<версия>/quictt_<версия>_<архитектура>.ipk
+opkg install ./quictt_<версия>_<архитектура>.ipk
+```
+
+Доступные цели `.ipk`: `aarch64-3.10`, `mipsel-3.4`, `armv7-3.2`, `x64-3.2`.
+
+> **Важно:** флаг `-L` при скачивании через `curl` обязателен, так как GitHub Releases отдаёт архивы через HTTP-перенаправление.
+
+### Вариант 2: установочный скрипт
+
+Автоматически определяет архитектуру через `opkg print-architecture`, проверяет контрольную сумму `SHA256SUMS.txt`, регистрирует службу `/opt/etc/init.d/S99quictt` и netfilter-хук `/opt/etc/ndm/netfilter.d/100-quictt.sh`:
 
 ```sh
 wget -qO- https://raw.githubusercontent.com/EndlessAstro/QUICTT/main/scripts/entware/install.sh | sh
 ```
 
-Для офлайн-установки поместите собранный бинарник `quictt-server-linux-<arch>` и (опционально) `SHA256SUMS.txt` рядом с `install.sh` и запустите скрипт локально.
+Для офлайн-установки поместите бинарник `quictt-server-linux-<arch>` и (опционально) `SHA256SUMS.txt` рядом со скриптом `install.sh` и запустите его локально.
 
-При использовании системы на базе **NDMS** созданный интерфейс `OpkgTunX` регистрируется с тегом **`QUICTT`** (параметр `-ndms-tag`), что позволяет привязывать к нему стандартные политики маршрутизации роутера или правила внешних модулей policy routing / netfilter.
+После установки веб-интерфейс доступен по адресу роутера на порту **`2223`** (`http://<router-ip>:2223`), а созданный интерфейс `OpkgTunX` регистрируется в RCI роутера с тегом **`QUICTT`** (переопределяется в Web UI или флагом `-tag`).
 
-### На обычный Linux VPS
+### Удаление из Entware
+
+```sh
+# При установке из .ipk:
+opkg remove quictt
+
+# Либо при установке через install.sh:
+sh -c "$(wget -qO- https://raw.githubusercontent.com/EndlessAstro/QUICTT/main/scripts/entware/uninstall.sh)"
+```
+
+---
+
+## Установка на Linux VPS
 
 Скачайте бинарник `quictt-server-linux-amd64` из [GitHub Releases](https://github.com/EndlessAstro/QUICTT/releases) (или соберите из исходников) и запустите сервер в режиме чистого Linux `TUN`:
 
@@ -121,70 +135,70 @@ sudo ./quictt-server -config-dir /etc/quictt -no-ndms -host 203.0.113.10 -add-cl
 sudo ./quictt-server -config-dir /etc/quictt -no-ndms -host 203.0.113.10
 ```
 
-Для локальной отладки интерфейса и API без прав `root`/создания системного TUN доступен флаг `-memory-tun`.
-
-### Управление профилями через CLI
+Доступные CLI-команды управления профилями:
 
 ```sh
-# Добавить клиента и вывести URI профиля quictt://...
 quictt-server -config-dir /opt/etc/quictt -host myrouter.example.org -add-client "Laptop"
-
-# Список клиентов и счётчики RX/TX
 quictt-server -config-dir /opt/etc/quictt -list-clients
-
-# Повторно вывести URI для существующего клиента по ID
 quictt-server -config-dir /opt/etc/quictt -show-uri "<client-id>"
 ```
 
-*(Примечание: примеры адреса `203.0.113.10` и домена `myrouter.example.org` приведены в соответствии с RFC 5737 / RFC 2606.)*
+Для локальной отладки Web UI и API без прав `root` и создания системного TUN доступен флаг `-memory-tun`. *(Адреса `203.0.113.10` и `myrouter.example.org` приведены в качестве примеров согласно RFC 5737 / RFC 2606.)*
 
 ---
 
-## Сборка и тестирование из исходников
+## Android-клиент
 
-Требуется **Go 1.24+**:
+Исходный код клиента находится в [`android/`](android/) и использует скомпилированное в `.aar` Go-ядро [`core/mobile/`](core/mobile/) через `gomobile`:
+
+- **Вкладка «Туннель»:** выбор профиля `quictt://`, переключение режима `Прямой QUIC` / `TURN-пул`, тумблер отключаемого `Автопилота`, счётчики TX/RX и быстрый тайл в шторке Android (`QuickSettings`).
+- **Вкладка «Профили»:** импорт ссылок `quictt://` из текста/буфера обмена/deep-link, сканирование QR-кода с изображения или снимка камеры, просмотр QR-кода профиля.
+- **Вкладка «Каналы»:** таблица здоровья потоков пула (EWMA RTT, подряд идущие потери, рейтинг) и ручной тест `0x04` прямого UDP-пути без разрыва TURN-сессии.
+- **Вкладка «Обход»:** исключение выбранных приложений из VPN (`VpnService.Builder.addDisallowedApplication`).
+- **Вкладка «Настройки»:** RFC 5766 `turn://` серверы, слот внешнего `ContentProvider`, автопауза на доверенных Wi-Fi SSID (чтобы не замыкать домашний трафик через роутер) и живой журнал ядра.
+
+Готовые `.apk` собираются автоматически в GitHub Actions ([`build-android.yml`](.github/workflows/build-android.yml) и [`release.yml`](.github/workflows/release.yml)).
+
+---
+
+## Сборка из исходников
+
+Требуется **Go 1.24+** (и **Node.js 22+** для пересборки Web UI):
 
 ```sh
-# Статический анализ и полный прогон тестов (включая E2E и тесты failover)
+# Статический анализ и полный прогон тестов
 go vet ./...
 go test -race -v -count=1 ./...
 
-# Кросс-компиляция серверных бинарников для всех архитектур + SHA256SUMS.txt
+# Кросс-компиляция бинарников (arm64, armv7, mipsel-softfloat, amd64)
 bash scripts/build-server.sh
+
+# Сборка Entware .ipk пакетов в dist/
+bash scripts/entware/build-ipk.sh
 ```
 
-На Windows для кросс-компиляции используйте PowerShell-скрипт:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/build-server.ps1
-```
-
-Готовые артефакты помещаются в каталог `dist/`.
+На Windows для сборки серверных бинарников используйте `powershell -ExecutionPolicy Bypass -File scripts/build-server.ps1`. Для сборки Android `.aar` требуется `gomobile` и Android NDK (`bash scripts/build-android-aar.sh`).
 
 ---
 
-## Структура репозитория и документация
+## Ссылки и лицензия
 
 ```text
 QUICTT/
-├── core/               # Ядро протокола (obfs, protocol, liveness, transport, ClientEngine)
-├── server/             # Серверные пакеты (config, ndms RCI, tun без CGO, daemon, Web UI API)
-├── webui/              # Фронтенд Svelte + Vite (встраивается в бинарник через go:embed)
-├── cmd/quictt-server/  # CLI и точка входа серверного демона
-├── scripts/            # Скрипты установки Entware (install.sh, S99quictt, netfilter-hook.sh) и сборки
-├── .github/workflows/  # CI/CD: Guard, Checking & Tests, WebUI, Build Entware & VPS, Security
-└── docs/               # Технические спецификации и статус разработки
+├── core/               # Go-ядро протокола (obfs, protocol, liveness, transport, engine, mobile)
+├── server/             # Демон, config, RCI-аллокатор OpkgTun, pure-Go TUN и Web UI API
+├── webui/              # Фронтенд Svelte + Vite (go:embed в server/api)
+├── android/            # Android-клиент на Kotlin + Jetpack Compose Material 3
+├── cmd/quictt-server/  # CLI и точка входа сервера
+├── scripts/            # Скрипты Entware (build-ipk.sh, install.sh, S99quictt, netfilter-hook.sh) и сборки
+├── .github/workflows/  # CI/CD: Guard, Tests, WebUI, Entware .ipk, Android APK, Security, Release
+└── docs/               # Спецификации протокола и архитектуры
 ```
 
-Подробная техническая документация:
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — компонентная архитектура, подсистемы и модели маршрутизации трафика
-- [`docs/PROTOCOL.md`](docs/PROTOCOL.md) — спецификация протокола QUICTT v1 (форматы кадров, AEAD/RTP обёртки, URI `quictt://`)
-- [`docs/ROADMAP.md`](docs/ROADMAP.md) — план разработки по этапам и критерии верификации
-- [`docs/STATUS.md`](docs/STATUS.md) — текущий прогресс и журнал архитектурных решений
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — компонентная архитектура и потоки данных
+- [`docs/PROTOCOL.md`](docs/PROTOCOL.md) — спецификация протокола QUICTT v1 и формата `quictt://`
+- [`docs/ROADMAP.md`](docs/ROADMAP.md) — план этапов разработки и критерии проверки
+- [`docs/STATUS.md`](docs/STATUS.md) — текущий прогресс и журнал решений
 - [`CHANGELOG.md`](CHANGELOG.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)
-
----
-
-## Лицензия
 
 Проект распространяется под свободной лицензией **GNU General Public License v3.0** — подробности в файле [`LICENSE`](LICENSE).

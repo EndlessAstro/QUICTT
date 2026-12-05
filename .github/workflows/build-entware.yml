@@ -1,4 +1,4 @@
-name: Build Entware & VPS Binaries
+name: Build Entware packages
 
 on:
   push:
@@ -12,8 +12,8 @@ permissions:
   contents: read
 
 jobs:
-  build-binaries:
-    name: Cross-Compile Router & VPS Matrix
+  build-packages:
+    name: Build Entware .ipk & Linux Binaries
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -37,14 +37,24 @@ jobs:
           npm --prefix webui ci
           npm --prefix webui run build
 
-      - name: Build server binaries & SHA256SUMS
+      - name: Build server binaries
         env:
           QUICTT_SKIP_WEBUI: '1'
         run: bash scripts/build-server.sh
 
+      - name: Build Entware .ipk packages & verify archives
+        run: |
+          bash scripts/entware/build-ipk.sh
+          for pkg in dist/*.ipk; do
+            echo "Verifying archive layout of $pkg..."
+            tar -tzf "$pkg" | grep -q 'debian-binary'
+            tar -tzf "$pkg" | grep -q 'control.tar.gz'
+            tar -tzf "$pkg" | grep -q 'data.tar.gz'
+          done
+
       - name: Upload Entware & VPS artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: quictt-server-binaries
+          name: quictt-entware-packages
           path: dist/
           retention-days: 14

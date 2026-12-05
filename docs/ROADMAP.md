@@ -180,27 +180,27 @@
 - `android/settings.gradle.kts`, `android/app/build.gradle.kts`, `android/app/src/main/java/com/quictt/...`
 
 ### Task 4.1: Мост `gomobile` и интерфейс провайдера TURN
-- [ ] **Step 1:** Создать `core/mobile/bridge.go`, оборачивающий `ClientEngine` в простые типы для `gomobile` (`Start`, `Stop`, `SetMode`, `SetScreenState`, `InjectTurnCreds`, `GetDiagnosticsJSON`, `GetStatsJSON`) с чистым `TurnProviderCallback`.
-- [ ] **Step 2:** Проверить сборку `.aar` через `gomobile bind -target=android` (или подготовить шаг проверки в CI).
+- [x] **Step 1:** Создать `core/mobile/bridge.go`, оборачивающий `ClientEngine` в простые типы для `gomobile` (`Connect`, `AttachTun`, `Stop`, `SetMode`, `SetScreenOff`, `SetNetworkState`, `ProbeDirect`, `StatsJson`, `DiagnosticsJson`) с чистыми интерфейсами `SocketProtector`, `TurnProvider`, `EventListener`.
+- [x] **Step 2:** Подготовить скрипт `scripts/build-android-aar.sh` и шаг облачной сборки `.aar` через `gomobile bind -target=android` в CI.
 
 ### Task 4.2: Android UI (Kotlin + Jetpack Compose Material 3) + `VpnService`
-- [ ] **Step 1:** Реализовать `QuicttVpnService` (`VpnService`, передача `tunFd` в Go-ядро, маршрутизация DNS `10.77.0.1`, защита сокетов `protect(fd)` от петли VPN, `QuickSettingsTileService`, уведомление состояния) и вынести модульные, изолированно тестируемые компоненты управления жизненным циклом и сетью: `WifiAutoPausePolicy`, `PhysicalNetworkTracker`, `TunRecoveryPolicy`, `WorkerRecoveryPolicy` (чистая реализация под GPLv3 с учётом архитектурного опыта `amurcanov/csqtt`).
-- [ ] **Step 2:** Реализовать экраны Compose: **Туннель** (выбор профиля, ручной тумблер `Прямой` / `TURN` + отключаемый `Автопилот`, кнопка подключения, скорость), **Профили** (QR-сканер и импорт `quictt://`), **Диагностика** (здоровье и пинг каждого потока пула, тест пути), **Исключения** (split tunneling по приложениям), **Настройки и Логи** (включая слот подключения `TurnCredentialsProvider`).
+- [x] **Step 1:** Реализовать `QuicttVpnService` (`VpnService`, передача `tunFd` через `unix.Dup` в Go-ядро, маршрутизация DNS `10.77.0.1`, защита сокетов `protect(fd)` от петли VPN, `QuicttTileService`, уведомление состояния) и вынести модульные, изолированно тестируемые компоненты: `WifiAutoPausePolicy`, `PhysicalNetworkTracker`, `TunRecoveryPolicy`, `WorkerRecoveryPolicy`.
+- [x] **Step 2:** Реализовать 5 вкладок Compose Material 3: **Туннель** (выбор профиля, ручной тумблер `Прямой` / `TURN` + отключаемый `Автопилот`, кнопка подключения, скорость), **Профили** (QR-сканер из галереи/камеры и импорт `quictt://`), **Каналы** (здоровье и пинг каждого потока пула, тест `0x04`), **Обход** (split tunneling по приложениям), **Настройки** (`turn://` + внешний `ContentProvider`, Wi-Fi автопауза и логи).
 
-### Task 4.3: Детальная проработка Автопилота и stateless эхо-проб (`0x04`)
-- [ ] **Step 1:** Доработать алгоритм `core/transport/mode_manager.go` и добавить в `DualConn` обработку stateless эхо-запросов `0x04` (проверка восстановления прямого UDP-пути без нарушения активной TURN-сессии): настраиваемые пороги потери прямого канала, проверка доступности TURN-инфраструктуры, защита от флаппинга (гистерезис и cooldown), плавный возврат с TURN на `direct`.
-- [ ] **Step 2:** Покрыть тестами сценарии флаппинга сети, смены Wi-Fi/LTE, пробуждения Doze и ручного принудительного оверрайда.
+### Task 4.3: Детальная проработка Автопилота и stateless эхо-проб (`0x04` / `0x05`)
+- [x] **Step 1:** Доработать алгоритм `core/transport/mode_manager.go` и добавить в `DualConn` обработку stateless эхо-запросов `0x04` -> `0x05` (проверка восстановления прямого UDP-пути без нарушения активной TURN-сессии): гистерезис, `SwitchCooldown`, `ProbeInterval`/`FastVerifyInterval`, фильтрация отсутствия сети.
+- [x] **Step 2:** Покрыть тестами сценарии флаппинга сети, смены Wi-Fi/LTE, probe-восстановления (`TestEngineAutopilotFallbackAndDirectProbeRecovery`) и ручного принудительного оверрайда.
 
 ---
 
-## Phase 5: GitHub CI/CD и боевое развёртывание на `Netcraze Ultra NC-1812`
+## Phase 5: GitHub CI/CD и боевое развёртывание в Entware
 
 **File Map:**
-- `.github/workflows/ci.yml`, `.github/workflows/release.yml`
+- `.github/workflows/ci.yml`, `.github/workflows/build-entware.yml`, `.github/workflows/build-android.yml`, `.github/workflows/release.yml`
 
 ### Task 5.1: Облачная сборка в GitHub Actions и GitHub Releases
-- [ ] **Step 1:** Настроить `.github/workflows/ci.yml` (автопрогон `go test -race ./...` и `npm run build` в `webui/` на каждый коммит/PR).
-- [ ] **Step 2:** Настроить `.github/workflows/release.yml` (при создании тега `v*.*.*` облако само собирает `.aar` через `gomobile`, подписывает/собирает `.apk` Android, кросс-компилирует `quictt-server` под `arm64`, `armv7`, `mipsel`, `amd64`, генерирует `SHA256SUMS.txt` и публикует всё в GitHub Releases вместе с `install.sh`).
+- [x] **Step 1:** Настроить CI-проверки (`Guard`, `Checking & Tests`, `WebUI Build & Check`, `Security & Vulncheck`, `Build Entware packages`, `Build Android Client`).
+- [x] **Step 2:** Настроить `scripts/entware/build-ipk.sh` (`.ipk` пакеты под Entware) и `.github/workflows/release.yml` (при создании тега `v*` облако собирает `.aar` через `gomobile`, `.apk` Android, `.ipk` пакеты для Entware, бинарники под `arm64`, `armv7`, `mipsel`, `amd64`, генерирует `SHA256SUMS.txt` и публикует всё в GitHub Releases вместе с `install.sh`).
 
 ### Task 5.2: Установка на `Netcraze Ultra NC-1812`, связка с `firc` и боевые проверки
 - [ ] **Step 1:** Запустить однострочный `install.sh` по SSH на `NC-1812`, убедиться, что Web UI открылся на `http://192.168.1.1:2223`, а в интерфейсах Netcraze и настройках `firc` появился тег **`QUICTT`**.

@@ -26,7 +26,7 @@
     <div class="stat-sub">
       Тег: <span class="badge badge-accent mono">{status ? status.interface_tag : 'QUICTT'}</span>
       {#if status && status.ndms_managed}
-        <span class="badge badge-success" style="margin-left:0.3rem;">NDMS RCI</span>
+        <span class="badge badge-success" style="margin-left:0.3rem;">Entware OpkgTun</span>
       {:else}
         <span class="badge badge-muted" style="margin-left:0.3rem;">Linux TUN</span>
       {/if}

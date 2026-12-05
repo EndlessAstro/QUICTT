@@ -27,12 +27,13 @@ func main() {
 	configDir := flag.String("config-dir", "/opt/etc/quictt", "configuration directory")
 	listenAddr := flag.String("listen", "", "override UDP listen address (default 0.0.0.0:56000)")
 	webUIAddr := flag.String("webui", "", "override Web UI address or 'off' to disable (default 0.0.0.0:2223)")
-	tag := flag.String("tag", "", "NDMS interface description tag (default QUICTT)")
+	tag := flag.String("tag", "", "OpkgTun interface description tag in router RCI (default QUICTT)")
 	publicHost := flag.String("host", "", "public IP or DDNS domain for quictt:// links")
 	mtu := flag.Int("mtu", 0, "TUN MTU (1180..1400, default 1280)")
-	noNDMS := flag.Bool("no-ndms", false, "skip NDMS RCI integration (standard Linux VPS mode)")
+	noNDMS := flag.Bool("no-ndms", false, "skip router RCI OpkgTun integration (standard Linux TUN mode)")
+	noRCI := flag.Bool("no-rci", false, "alias for -no-ndms: skip router RCI integration (standard Linux TUN mode)")
 	memoryTUN := flag.Bool("memory-tun", false, "use in-memory virtual TUN (for local development and smoke tests)")
-	rciURL := flag.String("rci-url", ndms.DefaultRCIBaseURL, "NDMS local RCI URL")
+	rciURL := flag.String("rci-url", ndms.DefaultRCIBaseURL, "router local RCI HTTP URL")
 
 	addClient := flag.String("add-client", "", "create a new client with the given name, print quictt:// URI, and exit")
 	listClients := flag.Bool("list-clients", false, "list configured clients and exit")
@@ -114,7 +115,7 @@ func main() {
 
 	var rciSpec *ndms.OpkgTunSpec
 	var rciClient *ndms.Client
-	if !*noNDMS && !*memoryTUN {
+	if !*noNDMS && !*noRCI && !*memoryTUN {
 		rciClient = ndms.NewClient(*rciURL)
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		spec, rciErr := rciClient.DetectAndAllocate(ctx, cfg.InterfaceTag, cfg.OpkgTunIndex)

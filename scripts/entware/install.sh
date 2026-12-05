@@ -145,7 +145,7 @@ echo "=========================================================="
 echo "  Binary:   $BIN_PATH"
 echo "  Config:   $CONF_DIR/config.json"
 echo "  Service:  $INIT_PATH {start|stop|restart|status}"
-echo "  NDMS tag: QUICTT (registered on allocated OpkgTun interface)"
+echo "  Iface tag: QUICTT (registered on allocated OpkgTun interface via RCI)"
 if [ -n "$FIRST_URI" ]; then
     echo ""
     printf '%s\n' "$FIRST_URI"

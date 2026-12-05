@@ -54,7 +54,7 @@
       });
 
       if (res.ndms_warning) {
-        netNotice = `Сохранено, но обновление тега NDMS вернуло предупреждение: ${res.ndms_warning}`;
+        netNotice = `Сохранено, но обновление тега OpkgTun вернуло предупреждение: ${res.ndms_warning}`;
       } else if (res.restart_needed) {
         netNotice = 'Настройки сохранены. Для применения новых портов или MTU перезапустите службу сервера.';
       } else {
@@ -123,7 +123,7 @@
 
       <div class="grid-2" style="grid-template-columns:1fr 1fr;gap:0.7rem;">
         <div class="field">
-          <label for="net-tag">Системный тег интерфейса (NDMS description)</label>
+          <label for="net-tag">Системный тег интерфейса (OpkgTun description)</label>
           <input id="net-tag" class="input mono" type="text" bind:value={interfaceTag} />
         </div>
         <div class="field">

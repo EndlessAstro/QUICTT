@@ -1,0 +1,140 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (for example v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Verify Go Test Suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: webui/package-lock.json
+      - run: |
+          npm --prefix webui ci
+          npm --prefix webui run build
+          go vet ./...
+          go test -race -count=1 ./...
+
+  build-entware:
+    name: Build Entware .ipk & Linux Binaries
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: webui/package-lock.json
+      - name: Build server binaries and .ipk packages
+        env:
+          QUICTT_VERSION: ${{ inputs.tag || github.ref_name }}
+        run: |
+          npm --prefix webui ci
+          npm --prefix webui run build
+          QUICTT_SKIP_WEBUI=1 bash scripts/build-server.sh
+          bash scripts/entware/build-ipk.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-entware
+          path: dist/
+
+  build-android:
+    name: Build Android APK
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install SDK 35 & NDK 27.2
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Build gomobile .aar
+        run: bash scripts/build-android-aar.sh android/app/libs/quictt.aar
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Build release APK
+        env:
+          QUICTT_VERSION: ${{ inputs.tag || github.ref_name }}
+          QUICTT_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          QUICTT_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          QUICTT_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > /tmp/quictt-release.jks
+            export QUICTT_KEYSTORE_PATH=/tmp/quictt-release.jks
+          fi
+          gradle -p android testDebugUnitTest assembleRelease --no-daemon
+          ver="${QUICTT_VERSION#v}"
+          mkdir -p dist/android
+          cp android/app/build/outputs/apk/release/*.apk "dist/android/quictt-android-${ver}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: dist/android/*.apk
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-entware, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-entware
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-android
+          path: release-assets
+      - name: Generate unified SHA256SUMS.txt
+        run: |
+          cd release-assets
+          rm -f SHA256SUMS.txt
+          sha256sum quictt-* install.sh > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: QUICTT ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            release-assets/quictt-*
+            release-assets/install.sh
+            release-assets/SHA256SUMS.txt

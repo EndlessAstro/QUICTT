@@ -9,3 +9,7 @@ S99quictt eol=lf
 *.yaml eol=lf
 *.md eol=lf
 *.json eol=lf
+*.kt eol=lf
+*.kts eol=lf
+*.xml eol=lf
+*.properties eol=lf
