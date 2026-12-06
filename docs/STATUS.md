@@ -64,6 +64,7 @@
 
 ## CI и релиз
 
-- GitHub Actions на `v0.3.6`: **Release** (Verify Go Test Suite + Build Entware + Build Android APK), **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests**, **Build Entware packages**, **Build Android Client** — ожидают прогона после пуша тега.
-- Релиз [`v0.3.6`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.6): подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh`, `quictt-diagnose` в составе `.ipk` и `SHA256SUMS.txt`.
+- GitHub Actions на `v0.3.6`: **Release** (Verify Go Test Suite + Build Entware + Build Android APK), **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests**, **Build Entware packages**, **Build Android Client** — все зелёные; Kotlin unit-тесты и APK собраны.
+- Релиз [`v0.3.6`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.6) опубликован: подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh` (устанавливает `quictt-diagnose`), `SHA256SUMS.txt`.
+- Релиз [`v0.3.5`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.5) также полностью опубликован и подтверждён (все ассеты на месте).
 - Осталось: боевая проверка на устройстве пользователя. Если `[DIAG]` показывает `received=0` — запустить `quictt-diagnose 56000` и открыть UDP-порт в панели облачного провайдера; если `received` растёт, а `dropped` тоже — сверить профиль/obfs-ключ.
