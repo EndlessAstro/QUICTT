@@ -23,9 +23,18 @@ import (
 )
 
 type fakeDaemon struct {
-	mu      sync.Mutex
-	active  []daemon.ActiveClientSnapshot
-	dropped uint64
+	mu        sync.Mutex
+	active    []daemon.ActiveClientSnapshot
+	dropped   uint64
+	fwPresent bool
+	fwChecked bool
+	fwDetail  string
+}
+
+func (f *fakeDaemon) FirewallRuleState() (present, checked bool, detail string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.fwPresent, f.fwChecked, f.fwDetail
 }
 
 func (f *fakeDaemon) ActiveClients() []daemon.ActiveClientSnapshot {

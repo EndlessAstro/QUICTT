@@ -21,8 +21,11 @@ import (
 // QUICConfig returns the tuned QUIC configuration for QUICTT sessions.
 func QUICConfig() *quic.Config {
 	return &quic.Config{
-		EnableDatagrams:      true,
-		InitialPacketSize:    1350,
+		EnableDatagrams: true,
+		// The first Initial packet must survive a 1500-byte path: 1400 leaves
+		// room for the obfs/SRTP wrapper while still fitting the largest
+		// datagrams the tuner asks for.
+		InitialPacketSize:    1400,
 		HandshakeIdleTimeout: 15 * time.Second,
 		MaxIdleTimeout:       90 * time.Second,
 		KeepAlivePeriod:      0, // Managed by QUICTT comfort-noise planner.

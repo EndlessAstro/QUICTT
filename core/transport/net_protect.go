@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -35,6 +36,30 @@ func ListenProtectedPacket(ctx context.Context, protector SocketProtector) (net.
 		}
 	}
 	return lc.ListenPacket(ctx, "udp", ":0")
+}
+
+// clientSocketBuffer is the requested SO_RCVBUF/SO_SNDBUF size for client
+// sockets. A mobile tunnel can burst several thousand packets per second across
+// 9 streams; the default buffer drops them before the Go reader is scheduled.
+const clientSocketBuffer = 4 << 20
+
+// TunePacketBuffers tries to enlarge the socket buffers of pc. Kernels clamp
+// the value to their maximum, and packet connections that do not expose a
+// UDP socket simply return an error, so callers treat this as best-effort.
+func TunePacketBuffers(pc net.PacketConn) (int, error) {
+	type bufferSetter interface {
+		SetReadBuffer(int) error
+		SetWriteBuffer(int) error
+	}
+	setter, ok := pc.(bufferSetter)
+	if !ok {
+		return 0, errors.New("transport: packet connection does not support socket buffers")
+	}
+	err := setter.SetReadBuffer(clientSocketBuffer)
+	if werr := setter.SetWriteBuffer(clientSocketBuffer); err == nil {
+		err = werr
+	}
+	return clientSocketBuffer, err
 }
 
 // DialProtectedTCP opens a TCP connection and, if protector is non-nil,

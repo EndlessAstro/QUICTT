@@ -7,10 +7,9 @@
   export let onRefresh = async () => {};
 
   let newName = '';
-  let newVk = '';
+  let vkTeams = false;
   let busy = false;
   let generatingVk = false;
-  let generatingHash = false;
   let detectingHost = false;
   let error = '';
   let copiedId = '';
@@ -36,30 +35,14 @@
     error = '';
     try {
       const res = await apiPost('/api/vk/teams/call', {});
-      const link = (res.vk || '').trim();
-      if (!link) throw new Error('Сервер не вернул VK-режим');
-      // VK disabled anonymous call joins, so the server provisions the
-      // self-minting VK Teams marker instead of a dead call hash.
-      newVk = newVk.trim() ? `${newVk.trim()}\n${link}` : link;
+      if ((res.vk || '').trim() !== 'vkteams') throw new Error('Сервер не вернул режим VK Teams');
+      // VK disabled anonymous call joins, so a profile only ever carries the
+      // self-minting VK Teams marker — never a call link or a hash.
+      vkTeams = true;
     } catch (e) {
       error = e.message;
     } finally {
       generatingVk = false;
-    }
-  }
-
-  async function generateVkHash() {
-    generatingHash = true;
-    error = '';
-    try {
-      const res = await apiPost('/api/vk/teams/call?mint=1', {});
-      const link = (res.join_link || '').trim();
-      if (!link) throw new Error('Сервер не вернул хеш звонка');
-      newVk = newVk.trim() ? `${newVk.trim()}\n${link}` : link;
-    } catch (e) {
-      error = e.message;
-    } finally {
-      generatingHash = false;
     }
   }
 
@@ -70,10 +53,10 @@
       const created = await apiPost('/api/clients', {
         name: newName.trim(),
         host: publicHost.trim(),
-        vk: newVk.trim()
+        vk: vkTeams ? 'vkteams' : ''
       });
       newName = '';
-      newVk = '';
+      vkTeams = false;
       await onRefresh();
       qrClient = created;
     } catch (e) {
@@ -148,35 +131,26 @@
       />
     </div>
     <div class="field" style="flex:1;min-width:260px;margin-bottom:0;">
-      <label for="new-client-vk">VK Calls: ссылки или хеши звонков (по одному в строке, необязательно)</label>
-      <textarea
-        id="new-client-vk"
-        class="input mono"
-        rows="2"
-        bind:value={newVk}
-        placeholder={'https://vk.com/call/join/…\nhttps://vk.com/call/join/…'}
-        style="resize:vertical;"
-      ></textarea>
-      <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.35rem;">
-        <button
-          type="button"
-          class="btn btn-sm"
-          disabled={generatingHash}
-          on:click={generateVkHash}
-          title="Создать звонок VK Teams на сервере и подставить его хеш (join_link) в профиль"
-        >
-          {generatingHash ? 'Генерация...' : 'Сгенерировать VK-хеш'}
-        </button>
-        <button
-          type="button"
-          class="btn btn-sm"
-          disabled={generatingVk}
-          on:click={enableVkTeams}
-          title="Подставить маркер vkteams: клиент сам создаст звонок и получит TURN-учётки (VK отключил анонимный вход по чужим ссылкам)"
-        >
-          {generatingVk ? 'Генерация...' : 'Включить VK Teams (авто)'}
-        </button>
+      <label for="new-client-vk">Режим VK (необязательно)</label>
+      <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+        {#if vkTeams}
+          <span class="badge badge-success">VK Teams (авто)</span>
+          <button type="button" class="btn btn-sm" on:click={() => { vkTeams = false; }}>Убрать</button>
+        {:else}
+          <button
+            type="button"
+            class="btn btn-sm"
+            disabled={generatingVk}
+            on:click={enableVkTeams}
+            title="Клиент сам создаст звонок VK Teams и получит TURN-учётки (VK отключил анонимный вход по чужим ссылкам)"
+          >
+            {generatingVk ? 'Генерация...' : 'Включить VK Teams (авто)'}
+          </button>
+        {/if}
       </div>
+      <p style="margin:0;color:var(--text-muted);font-size:0.78rem;">
+        Ссылки и токены в профиль не попадают: клиент создаёт звонок сам.
+      </p>
     </div>
     <button type="submit" class="btn btn-primary" disabled={busy}>
       {busy ? 'Создание...' : 'Создать профиль'}

@@ -28,8 +28,8 @@ import (
 var Version = "dev"
 
 // vkLinkFlag accepts -vk-link more than once and joins the values with
-// newlines, which both the profile validator and core/turnvk split back into
-// independent VK Calls links.
+// newlines so the profile validator can reject anything that is not the VK
+// Teams marker. Only "vkteams" is valid now: VK disabled anonymous call joins.
 type vkLinkFlag []string
 
 func (v *vkLinkFlag) String() string { return strings.Join(*v, ",") }
@@ -60,7 +60,7 @@ func main() {
 	listClients := flag.Bool("list-clients", false, "list configured clients and exit")
 	showURI := flag.String("show-uri", "", "print quictt:// URI for client ID and exit")
 	var vkLinks vkLinkFlag
-	flag.Var(&vkLinks, "vk-link", "optional VK Calls join link/hash embedded in generated quictt:// profiles; repeat for multiple links (hash mode only, never a token)")
+	flag.Var(&vkLinks, "vk-link", "VK mode for generated quictt:// profiles; only \"vkteams\" (VK Teams, client mints its own call) is accepted — VK disabled anonymous call links")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	vkLink := vkLinks.joined()
@@ -194,14 +194,15 @@ func main() {
 			log.Fatalf("[TUN] %v", err)
 		}
 	}
-	if !*memoryTUN && !*noFirewall {
-		applyFirewall(cfg.ListenAddr)
-	}
-
 	srv, err := daemon.NewServer(store, tunDev, Version)
 	if err != nil {
 		_ = tunDev.Close()
 		log.Fatalf("[SERVER] %v", err)
+	}
+	if !*memoryTUN && !*noFirewall {
+		applyFirewall(cfg.ListenAddr, srv)
+	} else if *noFirewall {
+		srv.DisableFirewallWatch()
 	}
 
 	runCtx, runCancel := context.WithCancel(context.Background())
@@ -265,7 +266,11 @@ func main() {
 // present. Afterwards the portable backend runs as well: it is idempotent and
 // covers the common case where the hook's PATH cannot find /opt/sbin/iptables.
 // On a plain VPS the hook is absent and only the portable backend runs.
-func applyFirewall(listenAddr string) {
+//
+// The rule is not guaranteed to survive: awg-manager and NDMS rebuild the INPUT
+// chain on reload and drop foreign rules. The daemon therefore keeps watching
+// the port and re-applies the rule when it disappears.
+func applyFirewall(listenAddr string, srv *daemon.Server) {
 	port := listenPort(listenAddr)
 
 	const hookPath = "/opt/etc/ndm/netfilter.d/100-quictt.sh"
@@ -283,7 +288,7 @@ func applyFirewall(listenAddr string) {
 		log.Printf("[FIREWALL] could not parse UDP port from listen address %q; open it manually", listenAddr)
 		return
 	}
-	results := firewall.OpenUDP(port)
+	results, state := firewall.EnsurePort(port)
 	for _, r := range results {
 		switch {
 		case r.Applied:
@@ -296,6 +301,10 @@ func applyFirewall(listenAddr string) {
 	}
 	if !firewall.AnyApplied(results) {
 		log.Printf("[FIREWALL] no local rule was applied for udp/%d. If clients time out, open UDP %d in your cloud provider's security group / firewall panel", port, port)
+	}
+	log.Printf("[FIREWALL] udp/%d rule check: present=%v checked=%v (%s)", port, state.Present, state.Checked, state.Detail)
+	if srv != nil {
+		srv.StartFirewallWatch(port)
 	}
 }
 

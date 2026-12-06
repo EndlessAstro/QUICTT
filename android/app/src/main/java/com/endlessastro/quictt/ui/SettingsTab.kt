@@ -92,7 +92,6 @@ fun SettingsTab(
     var ssids by remember { mutableStateOf(settings.trustedSsids) }
 
     var vkMode by remember { mutableStateOf("off") }
-    var vkLink by remember { mutableStateOf("") }
     var vkTokenInput by remember { mutableStateOf("") }
     var vkTokenPresent by remember { mutableStateOf(false) }
 
@@ -104,7 +103,6 @@ fun SettingsTab(
             vkStore.save(token)
             vkTokenPresent = true
             vkMode = "token"
-            vkLink = ""
             turnSource = VkSpecCodec.tokenJson(VkSpecCodec.STORED_TOKEN)
             onMessage("Вход в VK выполнен, токен сохранён")
         }
@@ -123,12 +121,10 @@ fun SettingsTab(
 
         val vk = VkSpecCodec.parse(settings.effectiveTurnSource())
         vkMode = when {
-            vk == null -> "off"
-            vk.isTeams -> "teams"
-            vk.callLink.isNotEmpty() -> "hash"
-            else -> "token"
+            settings.effectiveTurnSource().trim() == VkSpecCodec.teamsJson() -> "teams"
+            vk != null -> "token"
+            else -> "off"
         }
-        vkLink = vk?.callLink.orEmpty()
         vkTokenPresent = vkStore.hasToken() || (vk?.accessToken?.isNotEmpty() == true && !vk.usesStoredToken)
     }
 
@@ -138,9 +134,6 @@ fun SettingsTab(
         when (mode) {
             "off" -> if (currentIsVk) turnSource = ""
             "teams" -> turnSource = VkSpecCodec.teamsJson()
-            "hash" -> turnSource = vkLink.trim().takeIf { it.isNotEmpty() }
-                ?.let { VkSpecCodec.linkJson(it) }
-                ?: if (currentIsVk) "" else turnSource
             "token" -> {
                 vkTokenPresent = vkStore.hasToken()
                 turnSource = if (vkTokenPresent) {
@@ -217,10 +210,10 @@ fun SettingsTab(
 
                     Text(
                         text = if (vkSpec != null) {
-                            when {
-                                vkSpec.isTeams -> "VK Teams · анонимный гость, звонок создаётся автоматически"
-                                vkSpec.callLink.isNotEmpty() -> "VK Calls · звонок по ссылке/хешу"
-                                else -> "VK Calls · токен пользователя"
+                            if (turnSource.trim() == VkSpecCodec.teamsJson()) {
+                                "VK Teams · анонимный гость, звонок создаётся автоматически"
+                            } else {
+                                "VK Calls · токен пользователя"
                             }
                         } else {
                             parsedSource.summary
@@ -320,11 +313,6 @@ fun SettingsTab(
                             label = { Text("VK Teams (авто)") }
                         )
                         FilterChip(
-                            selected = vkMode == "hash",
-                            onClick = { selectVkMode("hash") },
-                            label = { Text("Ссылка / хеш звонка") }
-                        )
-                        FilterChip(
                             selected = vkMode == "token",
                             onClick = { selectVkMode("token") },
                             label = { Text("Токен VK") }
@@ -334,7 +322,7 @@ fun SettingsTab(
                     when (vkMode) {
                         "teams" -> {
                             Text(
-                                "Анонимный гость VK Teams: приложение само регистрируется, создаёт звонок и получает TURN-учётки. Аккаунт VK, токен и хеши звонков не нужны.",
+                                "Анонимный гость VK Teams: приложение само регистрируется, создаёт звонок и получает TURN-учётки. Аккаунт VK и токен не нужны.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -342,32 +330,6 @@ fun SettingsTab(
                                 "Это основной режим обхода белых списков. Учётки живут около 8 часов и обновляются автоматически.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = AccentEmerald
-                            )
-                        }
-
-                        "hash" -> {
-                            OutlinedTextField(
-                                value = vkLink,
-                                onValueChange = { value ->
-                                    vkLink = value
-                                    val trimmed = value.trim()
-                                    turnSource = if (trimmed.isEmpty()) "" else VkSpecCodec.linkJson(trimmed)
-                                },
-                                label = { Text("Ссылки или хеши звонков VK") },
-                                placeholder = { Text("По одному в строке:\nhttps://vk.com/call/join/…") },
-                                minLines = 2,
-                                maxLines = 6,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Text(
-                                "Вход анонимный: логин VK не нужен. Можно указать несколько звонков — пул потоков распределится между ними, а недоступный звонок будет пропущен.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                "VK отключил анонимные звонки (error 960). Если ссылки перестали работать, приложение автоматически переключится на VK Teams — отдельные действия не нужны.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.tertiary
                             )
                         }
 
@@ -439,7 +401,7 @@ fun SettingsTab(
                         )
                     }
 
-                    if (vkMode == "teams" || vkMode == "hash" || vkMode == "token") {
+                    if (vkMode == "teams" || vkMode == "token") {
                         Button(
                             onClick = {
                                 onSaveSettings(

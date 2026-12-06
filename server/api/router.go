@@ -26,6 +26,7 @@ type DaemonView interface {
 	ActiveClients() []daemon.ActiveClientSnapshot
 	DroppedPackets() uint64
 	ReceivedPackets() uint64
+	FirewallRuleState() (present, checked bool, detail string)
 }
 
 // TagUpdater applies live NDMS OpkgTun interface tag changes.
@@ -283,29 +284,34 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		uptime = 0
 	}
 
+	rulesPresent, rulesChecked, rulesDetail := s.daemon.FirewallRuleState()
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":          s.runtime.Version,
-		"uptime_sec":       uptime,
-		"go_arch":          runtime.GOOS + "/" + runtime.GOARCH,
-		"tun_name":         s.runtime.TUNName,
-		"ndms_name":        s.runtime.NDMSName,
-		"ndms_managed":     s.runtime.NDMSManaged,
-		"interface_tag":    cfg.InterfaceTag,
-		"listen_addr":      cfg.ListenAddr,
-		"web_ui_addr":      cfg.WebUIAddr,
-		"public_host":      cfg.PublicHost,
-		"mtu":              cfg.MTU,
-		"subnet_cidr":      cfg.SubnetCIDR,
-		"cert_pin":         cfg.CertPin,
-		"total_clients":    len(cfg.Clients),
-		"active_clients":   active,
-		"active_streams":   activeStreams,
-		"total_tx_bytes":   totalTx,
-		"total_rx_bytes":   totalRx,
-		"dropped_packets":  s.daemon.DroppedPackets(),
-		"received_packets": s.daemon.ReceivedPackets(),
-		"mem_alloc_bytes":  ms.Alloc,
-		"num_goroutine":    runtime.NumGoroutine(),
+		"version":               s.runtime.Version,
+		"uptime_sec":            uptime,
+		"firewall_rule_present": rulesPresent,
+		"firewall_rule_checked": rulesChecked,
+		"firewall_rule_detail":  rulesDetail,
+		"go_arch":               runtime.GOOS + "/" + runtime.GOARCH,
+		"tun_name":              s.runtime.TUNName,
+		"ndms_name":             s.runtime.NDMSName,
+		"ndms_managed":          s.runtime.NDMSManaged,
+		"interface_tag":         cfg.InterfaceTag,
+		"listen_addr":           cfg.ListenAddr,
+		"web_ui_addr":           cfg.WebUIAddr,
+		"public_host":           cfg.PublicHost,
+		"mtu":                   cfg.MTU,
+		"subnet_cidr":           cfg.SubnetCIDR,
+		"cert_pin":              cfg.CertPin,
+		"total_clients":         len(cfg.Clients),
+		"active_clients":        active,
+		"active_streams":        activeStreams,
+		"total_tx_bytes":        totalTx,
+		"total_rx_bytes":        totalRx,
+		"dropped_packets":       s.daemon.DroppedPackets(),
+		"received_packets":      s.daemon.ReceivedPackets(),
+		"mem_alloc_bytes":       ms.Alloc,
+		"num_goroutine":         runtime.NumGoroutine(),
 	})
 }
 
@@ -425,35 +431,17 @@ func (s *Server) handleClientURI(w http.ResponseWriter, r *http.Request) {
 
 // handleVKTeamsCall provisions the anonymous VK Teams flow for a QR code.
 //
-// VK disabled anonymous call previews/joins ("error 960"), so a raw call hash
-// can no longer be used by the client. The marker "vkteams" makes the client
-// mint its own call and credentials at connect time. With ?mint=1 the handler
-// additionally creates a call and returns its join link for diagnostics; TURN
-// credentials are never returned or stored.
+// VK disabled anonymous call joins ("error 960"), so a profile can no longer
+// carry someone else's call link. The marker "vkteams" makes the client mint its
+// own call and credentials at connect time. TURN credentials are never returned,
+// stored or prefetched here: minting on the server would only burn the guest
+// registration budget.
 func (s *Server) handleVKTeamsCall(w http.ResponseWriter, r *http.Request) {
-	resp := map[string]any{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"vk":       turnvk.VKTeamsMarker,
 		"mode":     "teams",
 		"provider": "vk_teams",
-	}
-	if r.URL.Query().Get("mint") == "1" {
-		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-		defer cancel()
-		call, err := turnvk.MintTeamsCall(ctx, turnvk.TeamsOptions{})
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		hash, err := turnvk.NormalizeCallLink(call.JoinLink)
-		if err != nil {
-			writeError(w, http.StatusBadGateway, "VK Teams вернул некорректную ссылку на звонок")
-			return
-		}
-		log.Printf("[API] minted VK Teams call for QR provisioning")
-		resp["join_link"] = hash
-		resp["expires_at"] = call.ExpiresAt.Unix()
-	}
-	writeJSON(w, http.StatusOK, resp)
+	})
 }
 
 func (s *Server) handleGetNetwork(w http.ResponseWriter, r *http.Request) {

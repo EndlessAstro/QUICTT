@@ -38,18 +38,42 @@ type StreamSender interface {
 type pinnedFlow struct {
 	streamID int
 	lastSeen time.Time
+	packets  int
 }
 
 var errNoHealthyStreams = errors.New("transport: no active streams available")
 
-// Pool distributes outbound IP packets across healthy streams using 5-tuple flow pinning
-// and EWMA RTT scoring, failing over immediately when a pinned stream degrades or dies.
+// Spray tuning, mirroring the qWDTT dispatcher: small flows stick to one relay
+// (so TCP handshakes and request/response round trips never get reordered),
+// while bulk traffic is spread packet-by-packet across every healthy relay.
+const (
+	// sprayFlowBudget is how many packets a fresh flow may send before it is
+	// demoted to sticky flow pinning. Below it the flow is still in its
+	// handshake/ramp-up phase where reordering on a relay change is harmful.
+	sprayFlowBudget = 64
+	// sprayPriorityBytes marks small, latency-sensitive packets (pure TCP ACKs,
+	// DNS). They always go to the current best-scored relay because reordering
+	// them costs more than the extra throughput spray would give.
+	sprayPriorityBytes = 128
+	// sprayMaxPins bounds the flow table. Once exceeded, expired pins are
+	// dropped first and the rest of the table is reset rather than grown.
+	sprayMaxPins = 16384
+)
+
+// Pool distributes outbound IP packets across healthy streams.
+//
+// Small flows keep 5-tuple flow pinning with EWMA RTT scoring and fail over
+// immediately when the pinned stream degrades or dies. Bulk flows are sprayed
+// round-robin across every healthy stream: a single TURN relay caps out far
+// below the link speed, so one flow per stream (the old behaviour) wasted most
+// of the pool.
 type Pool struct {
-	mu      sync.Mutex
-	streams []StreamSender
-	pins    map[FlowKey]pinnedFlow
-	pinTTL  time.Duration
-	nowFn   func() time.Time
+	mu       sync.Mutex
+	streams  []StreamSender
+	pins     map[FlowKey]pinnedFlow
+	pinTTL   time.Duration
+	nowFn    func() time.Time
+	sprayIdx int
 }
 
 // NewPool creates a StreamPool with flow-pin expiration pinTTL (default 2m if <= 0).
@@ -119,33 +143,94 @@ func (p *Pool) selectForPacket(pkt []byte) (StreamSender, error) {
 	}
 
 	now := p.nowFn()
-	if len(p.pins) > 4096 {
-		for k, v := range p.pins {
-			if now.Sub(v.lastSeen) > p.pinTTL {
-				delete(p.pins, k)
-			}
-		}
+	if len(p.pins) > sprayMaxPins {
+		p.prunePinsLocked(now)
 	}
 
 	fk, hasFlow := ExtractFlowKey(pkt)
+	var pin pinnedFlow
+	var hasPin bool
 	if hasFlow {
-		if pf, ok := p.pins[fk]; ok && now.Sub(pf.lastSeen) <= p.pinTTL {
-			if pinned := p.findHealthyByIDLocked(pf.streamID); pinned != nil {
-				pf.lastSeen = now
-				p.pins[fk] = pf
-				return pinned, nil
-			}
+		pin, hasPin = p.pins[fk]
+		if hasPin && now.Sub(pin.lastSeen) > p.pinTTL {
+			hasPin = false
 		}
 	}
 
-	best := p.bestStreamLocked()
-	if best == nil {
+	// Latency-sensitive small packets and flows still in their handshake or
+	// ramp-up phase keep the old sticky behaviour.
+	if !hasFlow || len(pkt) <= sprayPriorityBytes || (hasPin && pin.packets < sprayFlowBudget) {
+		s := p.pinnedOrBestLocked(pin, hasPin)
+		if s == nil {
+			return nil, errNoHealthyStreams
+		}
+		if hasFlow {
+			p.setPinLocked(fk, pin, hasPin, s.ID(), now)
+		}
+		return s, nil
+	}
+
+	// Bulk traffic: spray across every healthy stream so no single relay
+	// becomes the bottleneck. Downlink traffic follows the same streams in
+	// reverse, so one slow relay only costs its 1/N share.
+	s := p.nextHealthyLocked()
+	if s == nil {
+		s = p.bestStreamLocked()
+	}
+	if s == nil {
 		return nil, errNoHealthyStreams
 	}
-	if hasFlow {
-		p.pins[fk] = pinnedFlow{streamID: best.ID(), lastSeen: now}
+	p.setPinLocked(fk, pin, hasPin, s.ID(), now)
+	return s, nil
+}
+
+// setPinLocked records the stream chosen for a flow and bumps its packet budget.
+func (p *Pool) setPinLocked(fk FlowKey, pin pinnedFlow, hasPin bool, streamID int, now time.Time) {
+	if hasPin {
+		pin.streamID = streamID
+		pin.packets++
+	} else {
+		pin = pinnedFlow{streamID: streamID, packets: 1}
 	}
-	return best, nil
+	pin.lastSeen = now
+	p.pins[fk] = pin
+}
+
+// pinnedOrBestLocked returns the healthy stream a flow is pinned to, falling
+// back to the best-scored stream (and re-pinning happens in the caller).
+func (p *Pool) pinnedOrBestLocked(pin pinnedFlow, hasPin bool) StreamSender {
+	if hasPin {
+		if pinned := p.findHealthyByIDLocked(pin.streamID); pinned != nil {
+			return pinned
+		}
+	}
+	return p.bestStreamLocked()
+}
+
+// prunePinsLocked drops expired pins, then resets the table if it is still
+// oversized. The flow table is a routing hint, so losing entries is harmless.
+func (p *Pool) prunePinsLocked(now time.Time) {
+	for k, v := range p.pins {
+		if now.Sub(v.lastSeen) > p.pinTTL {
+			delete(p.pins, k)
+		}
+	}
+	if len(p.pins) > sprayMaxPins {
+		p.pins = make(map[FlowKey]pinnedFlow)
+	}
+}
+
+// nextHealthyLocked returns the next healthy stream in round-robin order.
+func (p *Pool) nextHealthyLocked() StreamSender {
+	n := len(p.streams)
+	for i := 0; i < n; i++ {
+		idx := (p.sprayIdx + i) % n
+		if p.streams[idx].State() == StreamHealthy {
+			p.sprayIdx = (idx + 1) % n
+			return p.streams[idx]
+		}
+	}
+	return nil
 }
 
 func (p *Pool) findHealthyByIDLocked(id int) StreamSender {

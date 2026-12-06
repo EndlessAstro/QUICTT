@@ -53,10 +53,11 @@ class TurnProviderImpl(
         }
         val parsed = TurnSourceParser.parse(rawSource)
         if (parsed.kind == TurnSourceKind.EMPTY) {
-            // Profiles provisioned from the router Web UI may carry a VK call
-            // hash, so scanning the QR code is enough to enable hash mode.
-            selectedProfileVk(settings.selectedProfileId)?.let { vk ->
-                return VkSpecCodec.linkJson(vk)
+            // Profiles provisioned from the router Web UI carry the "vkteams"
+            // marker: the client mints its own call, so no link is needed.
+            val vk = selectedProfileVk(settings.selectedProfileId)
+            if (vk != null) {
+                return vkProfileSpec(vk)
             }
         }
         return when (parsed.kind) {
@@ -78,14 +79,27 @@ class TurnProviderImpl(
         ?.takeIf { it.isNotEmpty() }
 
     /**
+     * Resolves the VK value carried by a scanned profile into the JSON object
+     * understood by `core/turnvk`. Only the VK Teams marker is accepted: VK
+     * disabled anonymous call joins, so a stale profile is rejected loudly
+     * instead of silently failing at connect time.
+     */
+    private fun vkProfileSpec(vk: String): String {
+        if (vk.equals(VkSpecCodec.TEAMS, ignoreCase = true)) {
+            return VkSpecCodec.teamsJson()
+        }
+        throw IllegalStateException(
+            "Профиль содержит ссылку на звонок VK, но VK отключил анонимные звонки. " +
+                "Отсканируйте профиль заново — он должен содержать режим VK Teams."
+        )
+    }
+
+    /**
      * Resolves a VK spec into the JSON object understood by `core/turnvk`.
      * The settings blob carries only the [VkSpecCodec.STORED_TOKEN] placeholder;
      * the real token is read from the encrypted store at connect time.
      */
     private fun buildVkSpec(spec: VkSpecCodec.VkSpec): String {
-        if (spec.callLink.isNotEmpty()) {
-            return VkSpecCodec.linkJson(spec.callLink)
-        }
         val token = if (spec.accessToken.isNotEmpty() && !spec.usesStoredToken) {
             spec.accessToken
         } else {
@@ -99,16 +113,11 @@ class TurnProviderImpl(
 
     fun testFetchSummary(): Result<String> = runCatching {
         val raw = fetchCredentials()
-        VkSpecCodec.parse(raw)?.let { spec ->
-            return@runCatching when {
-                spec.isTeams -> "OK: VK Teams (анонимный гость) — звонок и TURN-учётки будут созданы при подключении"
-                spec.callLink.isNotEmpty() -> {
-                    val links = spec.callLinks.size
-                    val suffix = if (links > 1) " (ссылок: $links)" else ""
-                    "OK: VK Calls по ссылке/хешу звонка$suffix — TURN-учётки запросятся при подключении"
-                }
-                else -> "OK: VK Calls по токену — звонок и TURN-учётки будут созданы при подключении"
-            }
+        VkSpecCodec.parse(raw)?.let {
+            return@runCatching "OK: VK по токену — звонок и TURN-учётки будут созданы при подключении"
+        }
+        if (raw.trim() == VkSpecCodec.teamsJson()) {
+            return@runCatching "OK: VK Teams (анонимный гость) — звонок и TURN-учётки будут созданы при подключении"
         }
         if (raw.trimStart().startsWith("{")) {
             val payload = json.decodeFromString<NormalizedTurnPayload>(raw)

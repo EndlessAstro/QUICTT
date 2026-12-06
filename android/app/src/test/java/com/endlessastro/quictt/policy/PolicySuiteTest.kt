@@ -93,7 +93,7 @@ class PolicySuiteTest {
     }
 
     @Test
-    fun profileVkAcceptsMultipleLinksAndRejectsEmbeddedTokens() {
+    fun profileVkAcceptsOnlyTeamsMarker() {
         val base = QuicttProfile(
             name = "VK Router",
             host = "myrouter.example.org",
@@ -101,27 +101,25 @@ class PolicySuiteTest {
             obfsKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             certPin = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
             mode = "turn",
-            vk = "https://vk.com/call/join/abc123\nhttps://vk.com/call/join/def456"
+            vk = VkSpecCodec.TEAMS
         )
         val decoded = ProfileUriParser.decode(ProfileUriParser.encode(base)).getOrThrow()
-        assertEquals(base.vk, decoded.vk)
+        assertEquals(VkSpecCodec.TEAMS, decoded.vk)
 
-        val teams = base.copy(vk = VkSpecCodec.TEAMS)
-        assertEquals(
-            VkSpecCodec.TEAMS,
-            ProfileUriParser.decode(ProfileUriParser.encode(teams)).getOrThrow().vk
-        )
-
-        assertTrue(
-            runCatching {
-                ProfileUriParser.encode(base.copy(vk = "abc123\naccess_token=vk1.a.secret"))
-            }.isFailure
-        )
-        assertTrue(
-            runCatching {
-                ProfileUriParser.encode(base.copy(vk = "https://example.org/not-a-call"))
-            }.isFailure
-        )
+        // VK disabled anonymous call joins: links, hashes and tokens are gone.
+        for (bad in listOf(
+            "https://vk.com/call/join/abc123",
+            "abc123",
+            "https://vk.com/call/join/abc123\nhttps://vk.com/call/join/def456",
+            "vkteams\nhttps://vk.com/call/join/abc123",
+            "abc123\naccess_token=vk1.a.secret",
+            "https://example.org/not-a-call"
+        )) {
+            assertTrue(
+                "\"$bad\" must be rejected",
+                runCatching { ProfileUriParser.encode(base.copy(vk = bad)) }.isFailure
+            )
+        }
     }
 
     @Test

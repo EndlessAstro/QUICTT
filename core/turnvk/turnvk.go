@@ -1,7 +1,12 @@
-// Package turnvk turns a VK Calls join link (or a user-supplied VK access token)
-// into RFC 5766 TURN credentials. It is an isolated, opt-in TurnCredentialsProvider:
-// it never solves captchas, never stores secrets and never talks to any service
-// other than the public VK Calls endpoints.
+// Package turnvk turns a VK source (the anonymous VK Teams self-minting flow or
+// a user-supplied VK access token) into RFC 5766 TURN credentials. It is an
+// isolated, opt-in TurnCredentialsProvider: it never solves captchas, never
+// stores secrets and never talks to any service other than the public VK Calls
+// endpoints.
+//
+// VK disabled anonymous call joins ("error 960: anonymous calls are disabled"),
+// so joining someone else's call link no longer works. VK Teams guests register
+// their own call instead, which is the default and recommended mode.
 package turnvk
 
 import (
@@ -15,7 +20,6 @@ import (
 	"net"
 	"net/http"
 	neturl "net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,41 +31,46 @@ import (
 const (
 	// DefaultAPIVersion is the VK API version used for token mode.
 	DefaultAPIVersion = "5.285"
-	// DefaultVKMeAPIVersion is the version used by the anonymous (hash) flow.
-	DefaultVKMeAPIVersion = "5.276"
 
-	vkAppClientID     = "6287487"
-	vkConnectClientID = "8093730"
-	okApplicationKey  = "CGMMEJLGDIHBABABA"
+	vkAppClientID    = "6287487"
+	okApplicationKey = "CGMMEJLGDIHBABABA"
 
 	defaultVKAPIBase  = "https://api.vk.ru"
-	defaultVKMeBase   = "https://api.vk.me"
 	defaultOKAPIBase  = "https://calls.okcdn.ru"
 	defaultUserAgent  = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 	defaultMinSpacing = 250 * time.Millisecond
 	maxResponseBytes  = 512 * 1024
 )
 
-// Config configures a VK Calls TURN provider. AccessToken and call links are
-// mutually exclusive in practice: AccessToken enables token mode and takes
-// precedence; otherwise at least one call link must be supplied.
+// ErrAnonymousCallsRemoved is returned when a profile still carries a VK call
+// link/hash. VK disabled anonymous joins, so only VK Teams or token mode work.
+var ErrAnonymousCallsRemoved = errors.New("turnvk: VK отключил анонимные звонки по чужим ссылкам — используйте режим VK Teams (авто) или вход в VK")
+
+// ParseVKLinkSpec validates a VK value coming from a shareable profile. Only the
+// VK Teams marker is accepted; call links and hashes are rejected because VK
+// disabled anonymous call joins.
+func ParseVKLinkSpec(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	if !strings.EqualFold(s, VKTeamsMarker) {
+		return "", ErrAnonymousCallsRemoved
+	}
+	return VKTeamsMarker, nil
+}
+
+// Config configures a VK Calls TURN provider. Without an AccessToken the
+// provider uses the anonymous VK Teams guest flow, which is the default.
 type Config struct {
 	// AccessToken is the user's own VK access token (WebView login). Enables
 	// token mode: the provider creates a private call and issues one credential
 	// set per stream.
 	AccessToken string
-	// CallLink is a VK call link (https://vk.com/call/join/<hash>) or a raw hash.
-	// Enables anonymous hash mode. It may contain several links separated by
-	// newlines, commas or semicolons.
-	CallLink string
-	// CallLinks is an optional slice form of CallLink. Links are deduplicated.
-	// Multiple links let the stream pool spread relay allocations across calls
-	// and fall back when one call is exhausted or captcha-protected.
-	CallLinks []string
 	// Teams enables the anonymous VK Teams (VK WorkSpace) guest flow: the
 	// provider registers a guest, creates its own call and reads TURN
-	// credentials from the response. No VK account, token or call link needed.
-	// It is also selected automatically when a link equals VKTeamsMarker.
+	// credentials from the response. No VK account or token needed. It is the
+	// default when AccessToken is empty.
 	Teams bool
 	// TeamsBase overrides the VK Teams API base URL (tests).
 	TeamsBase string
@@ -76,11 +85,9 @@ type Config struct {
 	MinSpacing time.Duration
 
 	// Endpoint overrides (used by tests).
-	VKAPIBase   string
-	VKMeBase    string
-	OKAPIBase   string
-	APIVersion  string
-	VKMeVersion string
+	VKAPIBase  string
+	OKAPIBase  string
+	APIVersion string
 	// AllowInsecureHTTP permits http:// endpoint overrides. Never enable outside tests.
 	AllowInsecureHTTP bool
 	// Now overrides the clock (tests).
@@ -160,10 +167,6 @@ type Provider struct {
 	apiBaseURL     string
 	conversationID string
 
-	hashMu     sync.Mutex
-	hashes     []string
-	hashHealth []hashHealth
-
 	teams            bool
 	teamsPost        teamsPostFunc
 	teamsMu          sync.Mutex
@@ -171,30 +174,14 @@ type Provider struct {
 	teamsLockedUntil time.Time
 	teamsRecent      []time.Time
 	teamsCache       map[int]teamsCacheEntry
-
-	// VK disabled anonymous call previews/joins ("error 960: anonymous calls
-	// are disabled"), which kills hash mode. When that is detected the provider
-	// falls back to the self-minting VK Teams flow and skips dead hash links
-	// for a while.
-	anonMu           sync.Mutex
-	anonDisabledTill time.Time
-}
-
-type hashHealth struct {
-	failures      int
-	cooldownUntil time.Time
 }
 
 var _ transport.MultiTurnCredentialsProvider = (*Provider)(nil)
 
 // New validates cfg and returns a lazy provider. No network calls happen here.
+// With an empty AccessToken the provider uses the anonymous VK Teams flow.
 func New(cfg Config) (*Provider, error) {
 	cfg.AccessToken = strings.TrimSpace(cfg.AccessToken)
-	cfg.CallLink = strings.TrimSpace(cfg.CallLink)
-	teams := isTeamsConfig(cfg)
-	if !teams && cfg.AccessToken == "" && cfg.CallLink == "" && len(cfg.CallLinks) == 0 {
-		return nil, errors.New("turnvk: нужен VK access token, ссылка на звонок или режим VK Teams")
-	}
 	if cfg.UserAgent == "" {
 		cfg.UserAgent = defaultUserAgent
 	}
@@ -206,9 +193,6 @@ func New(cfg Config) (*Provider, error) {
 	}
 	if cfg.VKAPIBase == "" {
 		cfg.VKAPIBase = defaultVKAPIBase
-	}
-	if cfg.VKMeBase == "" {
-		cfg.VKMeBase = defaultVKMeBase
 	}
 	if cfg.OKAPIBase == "" {
 		cfg.OKAPIBase = defaultOKAPIBase
@@ -222,66 +206,15 @@ func New(cfg Config) (*Provider, error) {
 	if cfg.APIVersion == "" {
 		cfg.APIVersion = DefaultAPIVersion
 	}
-	if cfg.VKMeVersion == "" {
-		cfg.VKMeVersion = DefaultVKMeAPIVersion
-	}
 	p := &Provider{cfg: cfg, now: cfg.Now}
 	if p.now == nil {
 		p.now = time.Now
 	}
-	// The VK Teams client is always initialized: it is the automatic fallback
-	// when VK refuses anonymous joins in hash mode.
+	// VK Teams self-minting is the default provider: it needs no account and
+	// does not depend on the anonymous call joins VK disabled.
 	p.teamsPost = newTeamsPostClient(cfg.UserAgent, cfg.HTTPClient)
-	if teams {
-		p.teams = true
-	} else if cfg.AccessToken == "" {
-		hashes, err := collectCallHashes(cfg)
-		if err != nil {
-			return nil, err
-		}
-		if len(hashes) == 0 {
-			return nil, errors.New("turnvk: нужен хотя бы один хеш звонка VK")
-		}
-		p.hashes = hashes
-		p.hashHealth = make([]hashHealth, len(hashes))
-	}
+	p.teams = cfg.AccessToken == "" || cfg.Teams
 	return p, nil
-}
-
-// collectCallHashes normalizes, validates and deduplicates all configured
-// links. Only hashes are retained, so call links never appear in errors.
-func collectCallHashes(cfg Config) ([]string, error) {
-	raw := append([]string(nil), cfg.CallLinks...)
-	if cfg.CallLink != "" {
-		raw = append(raw, cfg.CallLink)
-	}
-	seen := make(map[string]struct{}, len(raw))
-	hashes := make([]string, 0, len(raw))
-	for _, item := range raw {
-		for _, part := range splitCallLinks(item) {
-			hash, err := NormalizeCallLink(part)
-			if err != nil {
-				return nil, err
-			}
-			if _, dup := seen[hash]; dup {
-				continue
-			}
-			seen[hash] = struct{}{}
-			hashes = append(hashes, hash)
-		}
-	}
-	return hashes, nil
-}
-
-func splitCallLinks(raw string) []string {
-	return strings.FieldsFunc(raw, func(r rune) bool {
-		switch r {
-		case '\r', '\n', ',', ';':
-			return true
-		default:
-			return false
-		}
-	})
 }
 
 // GetCredentials implements transport.TurnCredentialsProvider.
@@ -291,9 +224,8 @@ func (p *Provider) GetCredentials(ctx context.Context) (transport.TurnCredential
 
 // GetCredentialsForStream issues an independent credential set for one stream.
 // VK aggressively limits parallel allocations on a single credential, so the
-// stream pool must ask for a fresh set per stream. With multiple call links the
-// initial link is chosen round-robin by stream ID; a dead or captcha-protected
-// call is temporarily skipped and the next link is tried.
+// stream pool asks for a fresh set per stream. Token mode creates one private
+// call per provider; VK Teams mode mints a guest per group of streams.
 func (p *Provider) GetCredentialsForStream(ctx context.Context, streamID int) (transport.TurnCredentials, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -301,136 +233,10 @@ func (p *Provider) GetCredentialsForStream(ctx context.Context, streamID int) (t
 	if streamID <= 0 {
 		streamID = 1
 	}
-	if p.teams {
-		return p.teamsFlow(ctx, streamID)
-	}
 	if p.cfg.AccessToken != "" {
 		return p.tokenFlow(ctx)
 	}
-	// Hash mode is dead while VK rejects anonymous call previews. Skip the dead
-	// links and mint credentials through VK Teams instead.
-	if p.anonymousDisabled() {
-		return p.teamsFlow(ctx, streamID)
-	}
-	indexes := p.orderedHashIndexes(streamID)
-	if len(indexes) == 0 {
-		return transport.TurnCredentials{}, errors.New("turnvk: не задан хеш звонка VK")
-	}
-	errs := make([]error, 0, len(indexes))
-	for _, idx := range indexes {
-		creds, err := p.hashFlow(ctx, p.hashes[idx])
-		if err == nil {
-			p.noteHashSuccess(idx)
-			return creds, nil
-		}
-		if ctx.Err() != nil {
-			return transport.TurnCredentials{}, ctx.Err()
-		}
-		if IsFlood(err) {
-			// Flood control is global: trying the remaining links only burns
-			// the cooldown budget and can escalate the restriction.
-			return transport.TurnCredentials{}, fmt.Errorf("turnvk: VK flood-control, повторите позже: %w", err)
-		}
-		if isAnonymousCallsDisabled(err) {
-			// VK disabled anonymous call previews: hashes can never work until
-			// VK changes its mind, but VK Teams self-minting still does.
-			p.markAnonymousDisabled()
-			return p.teamsFlow(ctx, streamID)
-		}
-		p.noteHashFailure(idx, err)
-		errs = append(errs, fmt.Errorf("turnvk: VK-ссылка #%d: %w", idx+1, err))
-	}
-	if len(errs) == 1 {
-		return transport.TurnCredentials{}, errs[0]
-	}
-	return transport.TurnCredentials{}, fmt.Errorf("turnvk: ни одна из %d VK-ссылок не выдала TURN-учётки: %w", len(errs), errors.Join(errs...))
-}
-
-// anonymousDisabled reports whether hash mode is known to be rejected by VK.
-func (p *Provider) anonymousDisabled() bool {
-	p.anonMu.Lock()
-	defer p.anonMu.Unlock()
-	return p.anonDisabledTill.After(p.now())
-}
-
-// markAnonymousDisabled remembers that VK rejects anonymous call joins. A
-// moderate cooldown avoids hammering dead endpoints while still allowing a
-// retry if VK re-enables the feature.
-func (p *Provider) markAnonymousDisabled() {
-	p.anonMu.Lock()
-	p.anonDisabledTill = p.now().Add(30 * time.Minute)
-	p.anonMu.Unlock()
-}
-
-// isAnonymousCallsDisabled detects VK error 960 "Call requires auth: anonymous
-// calls are disabled", both as a typed APIError and as wrapped text.
-func isAnonymousCallsDisabled(err error) bool {
-	if err == nil {
-		return false
-	}
-	var apiErr *APIError
-	if errors.As(err, &apiErr) && apiErr.Code == 960 {
-		return true
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "anonymous calls are disabled") ||
-		(strings.Contains(msg, "error 960") && strings.Contains(msg, "call requires auth"))
-}
-
-// orderedHashIndexes rotates the configured calls by stream ID and puts
-// cooling links at the end. If every link is cooling they are still tried, so
-// the pool can recover without restarting the client.
-func (p *Provider) orderedHashIndexes(streamID int) []int {
-	p.hashMu.Lock()
-	defer p.hashMu.Unlock()
-	n := len(p.hashes)
-	if n == 0 {
-		return nil
-	}
-	start := (streamID - 1) % n
-	now := p.now()
-	ready := make([]int, 0, n)
-	cooling := make([]int, 0, n)
-	for off := 0; off < n; off++ {
-		idx := (start + off) % n
-		if p.hashHealth[idx].cooldownUntil.After(now) {
-			cooling = append(cooling, idx)
-		} else {
-			ready = append(ready, idx)
-		}
-	}
-	return append(ready, cooling...)
-}
-
-func (p *Provider) noteHashSuccess(idx int) {
-	p.hashMu.Lock()
-	if idx >= 0 && idx < len(p.hashHealth) {
-		p.hashHealth[idx] = hashHealth{}
-	}
-	p.hashMu.Unlock()
-}
-
-func (p *Provider) noteHashFailure(idx int, err error) {
-	if idx < 0 {
-		return
-	}
-	wait := 5 * time.Minute
-	if !IsCaptcha(err) {
-		wait = 30 * time.Second
-	}
-	p.hashMu.Lock()
-	if idx < len(p.hashHealth) {
-		st := &p.hashHealth[idx]
-		st.failures++
-		if !IsCaptcha(err) {
-			wait = 30 * time.Second << min(st.failures-1, 4)
-			if wait > 5*time.Minute {
-				wait = 5 * time.Minute
-			}
-		}
-		st.cooldownUntil = p.now().Add(wait)
-	}
-	p.hashMu.Unlock()
+	return p.teamsFlow(ctx, streamID)
 }
 
 func (p *Provider) tokenFlow(ctx context.Context) (transport.TurnCredentials, error) {
@@ -553,94 +359,6 @@ func (p *Provider) openOKSession(ctx context.Context, apiBase, callToken string,
 	return sessionKey, nil
 }
 
-// hashFlow is the anonymous "join by link" path. It needs no VK login, but VK
-// may answer with a captcha; in that case the caller must use token mode.
-func (p *Provider) hashFlow(ctx context.Context, callHash string) (transport.TurnCredentials, error) {
-	if callHash == "" {
-		return transport.TurnCredentials{}, errors.New("turnvk: не задан хеш звонка VK")
-	}
-	deviceID := randomHex(16)
-	name := randomName()
-	linkURL := "https://vk.ru/call/join/" + callHash
-
-	step1 := neturl.Values{
-		"v":          {p.cfg.VKMeVersion},
-		"client_id":  {vkConnectClientID},
-		"link":       {linkURL},
-		"device_id":  {deviceID},
-		"anonymName": {name},
-		"lang":       {"en"},
-	}
-	raw1, err := p.vkMeCall(ctx, "/method/auth.getAnonymToken", step1)
-	if err != nil {
-		return transport.TurnCredentials{}, err
-	}
-	anonymousToken := lookupString(raw1, "token")
-	if anonymousToken == "" {
-		return transport.TurnCredentials{}, errors.New("turnvk: auth.getAnonymToken не вернул token")
-	}
-
-	step2 := neturl.Values{
-		"v":               {p.cfg.VKMeVersion},
-		"anonymous_token": {anonymousToken},
-		"device_id":       {deviceID},
-		"extended":        {"1"},
-		"fields":          {"first_name,last_name,photo_200"},
-		"lang":            {"en"},
-		"link":            {linkURL},
-	}
-	raw2, err := p.vkMeCall(ctx, "/method/messages.getCallPreview", step2)
-	if err != nil {
-		return transport.TurnCredentials{}, err
-	}
-	userID := lookupNumber(raw2, "user_id")
-	secret := lookupString(raw2, "secret")
-	if userID == 0 || secret == "" {
-		return transport.TurnCredentials{}, errors.New("turnvk: messages.getCallPreview не вернул user_id/secret")
-	}
-
-	step3 := neturl.Values{
-		"v":               {p.cfg.VKMeVersion},
-		"anonymous_token": {anonymousToken},
-		"device_id":       {deviceID},
-		"link":            {linkURL},
-		"name":            {name},
-		"user_id":         {strconv.FormatInt(userID, 10)},
-		"secret":          {secret},
-		"lang":            {"en"},
-	}
-	raw3, err := p.vkMeCall(ctx, "/method/messages.getAnonymCallToken", step3)
-	if err != nil {
-		return transport.TurnCredentials{}, err
-	}
-	okToken := lookupString(raw3, "token")
-	if okToken == "" {
-		return transport.TurnCredentials{}, errors.New("turnvk: messages.getAnonymCallToken не вернул token")
-	}
-
-	apiBase := strings.TrimRight(p.cfg.OKAPIBase, "/") + "/fb.do"
-	sessionKey, err := p.openOKSession(ctx, apiBase, okToken, 2)
-	if err != nil {
-		return transport.TurnCredentials{}, err
-	}
-
-	joinForm := neturl.Values{
-		"joinLink":        {callHash},
-		"isVideo":         {"false"},
-		"protocolVersion": {"5"},
-		"anonymToken":     {okToken},
-		"method":          {"vchat.joinConversationByLink"},
-		"format":          {"JSON"},
-		"application_key": {okApplicationKey},
-		"session_key":     {sessionKey},
-	}
-	raw5, err := p.okCall(ctx, apiBase, joinForm)
-	if err != nil {
-		return transport.TurnCredentials{}, err
-	}
-	return parseTurnCredentials(raw5, p.now())
-}
-
 // vkCall performs a VK API request and unwraps the "response" object.
 func (p *Provider) vkCall(ctx context.Context, base, path string, query, form neturl.Values) (map[string]any, error) {
 	raw, err := p.doJSON(ctx, base, path, query, form, path, false)
@@ -651,10 +369,6 @@ func (p *Provider) vkCall(ctx context.Context, base, path string, query, form ne
 		return resp, nil
 	}
 	return raw, nil
-}
-
-func (p *Provider) vkMeCall(ctx context.Context, path string, query neturl.Values) (map[string]any, error) {
-	return p.vkCall(ctx, p.cfg.VKMeBase, path, query, nil)
 }
 
 // okCall performs a Calls (OK) API request. Credentials responses keep their
@@ -814,29 +528,26 @@ func parseAPIError(value any, method string) *APIError {
 	return e
 }
 
-// NormalizeCallLink extracts a hash from a full VK call link or accepts a raw hash.
-func NormalizeCallLink(raw string) (string, error) {
+// ExtractJoinHash extracts the call hash out of a VK Teams join link returned by
+// MintTeamsCall. Anonymous joins by hash are gone, so the hash is only used for
+// diagnostics and for display in the Web UI.
+func ExtractJoinHash(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return "", errors.New("turnvk: пустая ссылка на звонок VK")
+		return "", errors.New("turnvk: пустая ссылка на звонок VK Teams")
 	}
-	const marker = "/call/join/"
-	if idx := strings.Index(strings.ToLower(s), marker); idx >= 0 {
-		s = s[idx+len(marker):]
-	} else if strings.Contains(s, "://") {
-		return "", errors.New("turnvk: ссылка должна содержать /call/join/<hash>")
+	if idx := strings.Index(strings.ToLower(s), "/call/join/"); idx >= 0 {
+		s = s[idx+len("/call/join/"):]
 	}
 	if idx := strings.IndexAny(s, "?#"); idx >= 0 {
 		s = s[:idx]
 	}
 	s = strings.Trim(s, "/")
-	if !callHashRe.MatchString(s) {
-		return "", errors.New("turnvk: некорректный хеш звонка VK")
+	if s == "" || strings.ContainsAny(s, " \t\r\n") {
+		return "", errors.New("turnvk: некорректная ссылка на звонок VK Teams")
 	}
 	return s, nil
 }
-
-var callHashRe = regexp.MustCompile(`^[A-Za-z0-9_-]{3,128}$`)
 
 func parseTurnCredentials(raw map[string]any, now time.Time) (transport.TurnCredentials, error) {
 	turn := lookupMap(raw, "turn_server")

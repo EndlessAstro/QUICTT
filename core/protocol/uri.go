@@ -11,16 +11,23 @@ import (
 )
 
 const (
-	URIScheme          = "quictt://"
-	DefaultPort        = 56000
-	DefaultMTU         = 1280
-	MinMTU             = 1180
-	MaxMTU             = 1400
-	DefaultTurnStreams = 6
+	URIScheme = "quictt://"
+	// DefaultPort is the UDP port of the QUICTT server.
+	DefaultPort = 56000
+	// DefaultMTU is 1360: the TURN/SRTP and QUIC framing overhead (roughly
+	// 90-140 bytes) then still fits inside a 1500-byte path MTU, while the
+	// payload per packet is about 6% larger than the old 1280 value. That
+	// matters because TURN relays cap packets-per-second before bytes-per-second.
+	DefaultMTU = 1360
+	MinMTU     = 1180
+	MaxMTU     = 1400
+	// DefaultTurnStreams matches the qWDTT pool size: VK grants TURN allocations
+	// per call, and 9 relays are needed to saturate a 50+ Mbit/s uplink.
+	DefaultTurnStreams = 9
 	MaxTurnStreams     = 16
-	// MaxVKLinks bounds a shareable profile: providers allocate one relay
-	// session per link, and more than a few links only bloats QR codes.
-	MaxVKLinks = 16
+	// MaxVKLinks is kept for profile compatibility, but only the single
+	// "vkteams" marker is accepted: VK disabled anonymous call joins.
+	MaxVKLinks = 1
 )
 
 // Profile represents a client connection configuration encoded in a quictt:// URI.
@@ -104,16 +111,20 @@ var (
 	vkSeparator   = regexp.MustCompile(`[\r\n,;]+`)
 )
 
-// ParseVKLinks splits a VK field into individual call links/hashes and
-// validates every item. Empty input yields no links. Duplicates are removed so
-// a profile can never spend two provider slots on the same call.
+// VKTeamsMarkerValue is the only VK value a shareable profile may carry: it
+// selects the anonymous VK Teams flow, where the client mints its own call.
+const VKTeamsMarkerValue = "vkteams"
+
+// ParseVKLinks splits a VK field into individual items. Since VK disabled
+// anonymous call joins, the only accepted value is the VK Teams marker; call
+// links and hashes are rejected with an explicit error. Empty input yields no
+// links.
 func ParseVKLinks(raw string) ([]string, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return nil, nil
 	}
-	seen := make(map[string]struct{})
-	links := make([]string, 0, 2)
+	links := make([]string, 0, 1)
 	for _, part := range vkSeparator.Split(s, -1) {
 		item := strings.TrimSpace(part)
 		if item == "" {
@@ -122,21 +133,17 @@ func ParseVKLinks(raw string) ([]string, error) {
 		if err := validateVKItem(item); err != nil {
 			return nil, err
 		}
-		if _, dup := seen[item]; dup {
-			continue
+		if len(links) == 0 {
+			links = append(links, item)
 		}
-		seen[item] = struct{}{}
-		links = append(links, item)
-	}
-	if len(links) > MaxVKLinks {
-		return nil, fmt.Errorf("protocol: too many vk links (max %d)", MaxVKLinks)
 	}
 	return links, nil
 }
 
-// ValidateVKLink accepts an empty value, one or more VK call hashes, or VK
-// Calls join links. Anything carrying an access token is rejected so tokens
-// can never leak into profiles, QR codes or logs.
+// ValidateVKLink accepts an empty value or the VK Teams marker. VK call
+// links/hashes and access tokens are rejected: the first because VK disabled
+// anonymous joins, the second so tokens can never leak into profiles, QR codes
+// or logs.
 func ValidateVKLink(raw string) error {
 	_, err := ParseVKLinks(raw)
 	return err
@@ -145,26 +152,10 @@ func ValidateVKLink(raw string) error {
 func validateVKItem(s string) error {
 	lower := strings.ToLower(s)
 	if strings.Contains(lower, "access_token") || strings.Contains(lower, "token=") {
-		return errors.New("protocol: vk must be a call link/hash, not an access token")
+		return errors.New("protocol: vk must not carry an access token")
 	}
-	if strings.Contains(lower, "http://") || strings.Contains(lower, "https://") {
-		const marker = "/call/join/"
-		idx := strings.Index(lower, marker)
-		if idx < 0 {
-			return errors.New("protocol: vk link must contain /call/join/<hash>")
-		}
-		hash := s[idx+len(marker):]
-		if cut := strings.IndexAny(hash, "?#"); cut >= 0 {
-			hash = hash[:cut]
-		}
-		hash = strings.Trim(hash, "/")
-		if !vkHashPattern.MatchString(hash) {
-			return errors.New("protocol: vk link must contain a valid call hash")
-		}
-		return nil
-	}
-	if !vkHashPattern.MatchString(s) {
-		return errors.New("protocol: invalid vk call hash")
+	if lower != VKTeamsMarkerValue {
+		return errors.New("protocol: vk must be the \"vkteams\" marker — VK disabled anonymous call links, use VK Teams instead")
 	}
 	return nil
 }

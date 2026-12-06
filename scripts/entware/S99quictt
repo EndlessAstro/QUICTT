@@ -40,6 +40,7 @@ start() {
     fi
     mkdir -p /opt/var/run /opt/var/log "$CONF_DIR"
     echo "Starting $PROCS..."
+    rm -f "$PID_FILE"
     if command -v start-stop-daemon >/dev/null 2>&1; then
         # shellcheck disable=SC2086
         start-stop-daemon -S -b -m -p "$PID_FILE" -x "$BIN" -- $ARGS >>"$LOG_FILE" 2>&1
@@ -56,16 +57,24 @@ start() {
 
 stop() {
     echo "Stopping $PROCS..."
+    # Never match the init script or the updater: killall "$PROCS" would also
+    # kill the binary that is busy replacing itself and leave a stale pidfile.
     if [ -f "$PID_FILE" ]; then
         pid=$(cat "$PID_FILE" 2>/dev/null)
-        if [ -n "$pid" ]; then
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
             kill "$pid" 2>/dev/null || true
-            sleep 1
-            kill -9 "$pid" 2>/dev/null || true
+            i=0
+            while [ "$i" -lt 50 ] && kill -0 "$pid" 2>/dev/null; do
+                sleep 0.2
+                i=$((i + 1))
+            done
+            if kill -0 "$pid" 2>/dev/null; then
+                kill -9 "$pid" 2>/dev/null || true
+                sleep 0.5
+            fi
         fi
         rm -f "$PID_FILE"
     fi
-    killall "$PROCS" 2>/dev/null || true
 }
 
 status() {

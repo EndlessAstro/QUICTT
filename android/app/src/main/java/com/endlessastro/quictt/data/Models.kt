@@ -1,4 +1,4 @@
-package com.endlessastro.quictt.data
+﻿package com.endlessastro.quictt.data
 
 import com.endlessastro.quictt.policy.ProfileUriParser
 import com.endlessastro.quictt.policy.QuicttProfile
@@ -13,8 +13,8 @@ data class SavedProfile(
     val host: String,
     val port: Int,
     val defaultMode: String = "direct",
-    val mtu: Int = 1280,
-    val turnStreams: Int = 6,
+    val mtu: Int = 1360,
+    val turnStreams: Int = 9,
     val addedAtMs: Long = System.currentTimeMillis()
 ) {
     fun parsed(): Result<QuicttProfile> = ProfileUriParser.decode(uri)
@@ -32,7 +32,7 @@ data class AppSettings(
     val externalTurnAuthority: String = "",
     val turnTransport: String = "udp",
     val rtpPayloadType: Int = 111,
-    val turnStreams: Int = 6,
+    val turnStreams: Int = 9,
     val bootstrapDnsPreset: String = "system",
     val dnsPreset: String = "auto",
     val splitTunnelEnabled: Boolean = false,
@@ -78,7 +78,7 @@ data class AuthSummary(
     @SerialName("subnet_mask") val subnetMask: String = "255.255.255.0",
     @SerialName("prefix_len") val prefixLen: Int = 24,
     @SerialName("dns_servers") val dnsServers: List<String> = emptyList(),
-    @SerialName("mtu") val mtu: Int = 1280,
+    @SerialName("mtu") val mtu: Int = 1360,
     @SerialName("server_version") val serverVersion: String = "",
     @SerialName("keepalive_sec") val keepaliveSec: Int = 10
 )

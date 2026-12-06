@@ -15,3 +15,11 @@ func OpenUDP(port int) []Result {
 		Detail:  "automatic firewall setup is only supported on Linux (host is " + runtime.GOOS + ")",
 	}}
 }
+
+// iptablesBin is empty outside Linux: there is nothing to inspect.
+func iptablesBin() string { return "" }
+
+// rulePresent cannot inspect a firewall outside Linux.
+func rulePresent(port int) RuleState {
+	return RuleState{Detail: "automatic firewall inspection is only supported on Linux"}
+}

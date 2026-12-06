@@ -186,3 +186,103 @@ func TestPoolInstantFailoverWhenPinnedStreamDegrades(t *testing.T) {
 	// Unused import check guard for net.Addr if needed later.
 	var _ net.Addr
 }
+
+// bulkPkt builds a large TCP data packet for one flow, big enough to be sprayed.
+func bulkPkt(srcLast, dstLast byte, srcPort uint16) []byte {
+	pkt := make([]byte, 1300)
+	copy(pkt, makeFakeIPv4TCP(srcLast, dstLast, srcPort, 443))
+	return pkt
+}
+
+func TestPoolSpraysBulkFlowAcrossAllHealthyStreams(t *testing.T) {
+	pool := NewPool(time.Minute)
+	s1 := &mockSender{id: 1, state: StreamHealthy, score: 20, rttMs: 20}
+	s2 := &mockSender{id: 2, state: StreamHealthy, score: 40, rttMs: 40}
+	s3 := &mockSender{id: 3, state: StreamHealthy, score: 60, rttMs: 60}
+	pool.SetStreams([]StreamSender{s1, s2, s3})
+
+	pkt := bulkPkt(2, 10, 52000)
+	for i := 0; i < 120; i++ {
+		if err := pool.SendIPPacket(pkt); err != nil {
+			t.Fatalf("SendIPPacket %d: %v", i, err)
+		}
+	}
+	// The old behaviour pinned the whole flow to one relay; every relay must
+	// now carry its share, otherwise one TURN relay caps the whole tunnel.
+	for _, s := range []*mockSender{s1, s2, s3} {
+		if s.sentCount == 0 {
+			t.Fatalf("bulk flow never used stream %d (counts: %d/%d/%d)", s.id, s1.sentCount, s2.sentCount, s3.sentCount)
+		}
+	}
+	if total := s1.sentCount + s2.sentCount + s3.sentCount; total != 120 {
+		t.Fatalf("sent %d packets, want 120", total)
+	}
+}
+
+func TestPoolKeepsSmallPacketsOnBestStream(t *testing.T) {
+	pool := NewPool(time.Minute)
+	fast := &mockSender{id: 1, state: StreamHealthy, score: 10, rttMs: 10}
+	slow := &mockSender{id: 2, state: StreamHealthy, score: 90, rttMs: 90}
+	pool.SetStreams([]StreamSender{fast, slow})
+
+	// A pure TCP ACK is tiny: reordering it costs more than spray gains.
+	ack := makeFakeIPv4TCP(2, 10, 52000, 443)
+	for i := 0; i < 20; i++ {
+		if err := pool.SendIPPacket(ack); err != nil {
+			t.Fatalf("SendIPPacket %d: %v", i, err)
+		}
+	}
+	if fast.sentCount != 20 || slow.sentCount != 0 {
+		t.Fatalf("small packets must stay on the best stream, counts: fast=%d slow=%d", fast.sentCount, slow.sentCount)
+	}
+}
+
+func TestPoolSpraysOnlyAfterFlowRampUp(t *testing.T) {
+	pool := NewPool(time.Minute)
+	s1 := &mockSender{id: 1, state: StreamHealthy, score: 20}
+	s2 := &mockSender{id: 2, state: StreamHealthy, score: 40}
+	pool.SetStreams([]StreamSender{s1, s2})
+
+	pkt := bulkPkt(2, 10, 52000)
+	// First packet pins to the best stream (s1) with budget 1.
+	if err := pool.SendIPPacket(pkt); err != nil {
+		t.Fatalf("SendIPPacket: %v", err)
+	}
+	if s1.sentCount != 1 || s2.sentCount != 0 {
+		t.Fatalf("first packet must go to the best stream, counts: s1=%d s2=%d", s1.sentCount, s2.sentCount)
+	}
+
+	// Fill the handshake budget on s1, then the flow becomes bulk and sprays.
+	for i := 0; i < sprayFlowBudget; i++ {
+		if err := pool.SendIPPacket(pkt); err != nil {
+			t.Fatalf("SendIPPacket %d: %v", i, err)
+		}
+	}
+	if s2.sentCount == 0 {
+		t.Fatal("flow past its ramp-up budget must start spraying across streams")
+	}
+}
+
+func TestPoolNeverSpraysToDeadStreams(t *testing.T) {
+	pool := NewPool(time.Minute)
+	alive := &mockSender{id: 1, state: StreamHealthy, score: 20}
+	dead := &mockSender{id: 2, state: StreamDead, score: 9999}
+	degraded := &mockSender{id: 3, state: StreamDegraded, score: 500}
+	pool.SetStreams([]StreamSender{alive, dead, degraded})
+
+	pkt := bulkPkt(2, 10, 52000)
+	for i := 0; i < 40; i++ {
+		if err := pool.SendIPPacket(pkt); err != nil {
+			t.Fatalf("SendIPPacket %d: %v", i, err)
+		}
+	}
+	if dead.sentCount != 0 {
+		t.Fatalf("spray must skip dead streams, got %d", dead.sentCount)
+	}
+	if degraded.sentCount != 0 {
+		t.Fatalf("spray must skip degraded streams while a healthy one exists, got %d", degraded.sentCount)
+	}
+	if alive.sentCount != 40 {
+		t.Fatalf("alive stream sent %d, want 40", alive.sentCount)
+	}
+}

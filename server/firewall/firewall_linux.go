@@ -30,7 +30,7 @@ func OpenUDP(port int) []Result {
 
 func tryIPTables(port int) Result {
 	const name = "iptables"
-	bin := findBin(name, "/opt/sbin/iptables", "/usr/sbin/iptables", "/sbin/iptables", "/usr/bin/iptables")
+	bin := iptablesBin()
 	if bin == "" {
 		return Result{Backend: name, Detail: "not installed"}
 	}
@@ -41,7 +41,44 @@ func tryIPTables(port int) Result {
 	if out, err := iptables(bin, append([]string{"-I", "INPUT", "1"}, rule...)...); err != nil {
 		return Result{Backend: name, Detail: compact(out, err)}
 	}
-	return Result{Backend: name, Applied: true, Detail: "inserted INPUT accept rule for udp/" + strconv.Itoa(port)}
+	return Result{Backend: name, Applied: true, Detail: "inserted INPUT accept rule for udp/" + strconv.Itoa(port) + " via " + bin}
+}
+
+// iptablesBin resolves the iptables binary. Entware keeps it in /opt/sbin and
+// the router's NDMS/awg-manager rules live in the very same backend, so this
+// path is preferred over whatever $PATH says.
+func iptablesBin() string {
+	return findBin("iptables", "/opt/sbin/iptables", "/usr/sbin/iptables", "/sbin/iptables", "/usr/bin/iptables")
+}
+
+func rulePresent(port int) RuleState {
+	if bin := iptablesBin(); bin != "" {
+		rule := []string{"-p", "udp", "--dport", strconv.Itoa(port), "-j", "ACCEPT"}
+		if _, err := iptables(bin, append([]string{"-C", "INPUT"}, rule...)...); err == nil {
+			return RuleState{Present: true, Checked: true, Detail: "INPUT accept rule present"}
+		} else if out, checkErr := iptables(bin, append([]string{"-S", "INPUT"}, rule...)...); checkErr == nil && strings.Contains(out, strconv.Itoa(port)) {
+			return RuleState{Present: true, Checked: true, Detail: "INPUT accept rule present"}
+		} else if !iptablesUsable(bin) {
+			return RuleState{Detail: "iptables not usable: " + compact(out, checkErr)}
+		}
+		return RuleState{Checked: true, Detail: "INPUT accept rule for udp/" + strconv.Itoa(port) + " is missing"}
+	}
+	if bin := findBin("nft", "/usr/sbin/nft", "/sbin/nft", "/usr/bin/nft"); bin != "" {
+		if out, err := run(bin, "list", "ruleset"); err == nil {
+			if strings.Contains(out, "dport "+strconv.Itoa(port)) && strings.Contains(out, "accept") {
+				return RuleState{Present: true, Checked: true, Detail: "nftables accept rule present"}
+			}
+			return RuleState{Checked: true, Detail: "nftables accept rule for udp/" + strconv.Itoa(port) + " is missing"}
+		}
+	}
+	return RuleState{Detail: "no inspectable firewall backend"}
+}
+
+// iptablesUsable reports whether the binary can read the INPUT chain at all.
+// Without it a failed -C only means "cannot tell", not "rule missing".
+func iptablesUsable(bin string) bool {
+	_, err := iptables(bin, "-S", "INPUT")
+	return err == nil
 }
 
 func tryNFT(port int) Result {

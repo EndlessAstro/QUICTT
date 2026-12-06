@@ -10,15 +10,6 @@ import org.junit.Test
 class VkSpecCodecTest {
 
     @Test
-    fun parsesCallLinkSpec() {
-        val spec = VkSpecCodec.parse("""{"vk_call_link":"https://vk.com/call/join/abc123"}""")
-        assertNotNull(spec)
-        assertEquals("https://vk.com/call/join/abc123", spec!!.callLink)
-        assertEquals("", spec.accessToken)
-        assertFalse(spec.usesStoredToken)
-    }
-
-    @Test
     fun parsesStoredTokenSpec() {
         val spec = VkSpecCodec.parse(VkSpecCodec.tokenJson(VkSpecCodec.STORED_TOKEN))
         assertNotNull(spec)
@@ -35,57 +26,30 @@ class VkSpecCodecTest {
     }
 
     @Test
-    fun linkJsonRoundTrip() {
-        val encoded = VkSpecCodec.linkJson("  https://vk.ru/call/join/xyz789  ")
-        val spec = VkSpecCodec.parse(encoded)
-        assertNotNull(spec)
-        assertEquals("https://vk.ru/call/join/xyz789", spec!!.callLink)
+    fun teamsJsonCarriesNoLinksOrToken() {
+        val raw = VkSpecCodec.teamsJson()
+        assertEquals("{}", raw)
+        // An empty spec means "VK Teams, mint my own call" for the Go core.
+        assertNull(VkSpecCodec.parse(raw))
+        assertFalse(raw.contains("vk_call_link"))
+        assertFalse(raw.contains("vk_call_links"))
+        assertFalse(raw.contains("access_token"))
     }
 
     @Test
-    fun multipleLinksRoundTripAndDeduplicate() {
-        val encoded = VkSpecCodec.linkJson(
-            "abc123\nhttps://vk.com/call/join/def456, abc123; xyz789"
-        )
-        val spec = VkSpecCodec.parse(encoded)
-        assertNotNull(spec)
-        assertEquals(
-            listOf("abc123", "https://vk.com/call/join/def456", "xyz789"),
-            spec!!.callLinks
-        )
+    fun callLinkSpecsAreNoLongerParsed() {
+        // VK disabled anonymous call joins: the client must never resurrect a
+        // call-link spec from stale settings or a QR code.
+        assertNull(VkSpecCodec.parse("""{"vk_call_link":"abc123"}"""))
+        assertNull(VkSpecCodec.parse("""{"vk_call_links":["hashA","hashB"]}"""))
+        assertNull(VkSpecCodec.parse("""{"vk_call_link":"https://vk.com/call/join/abc123"}"""))
     }
 
     @Test
-    fun parsesLegacyArrayAndNewlineForms() {
-        val fromArray = VkSpecCodec.parse("""{"vk_call_links":["hashA","hashB"]}""")
-        assertEquals(listOf("hashA", "hashB"), fromArray!!.callLinks)
-
-        val fromNewlines = VkSpecCodec.parse("""{"vk_call_link":"hashA\nhashB"}""")
-        assertEquals(listOf("hashA", "hashB"), fromNewlines!!.callLinks)
-
-        val merged = VkSpecCodec.parse(
-            """{"vk_call_link":"hashA","vk_call_links":["hashB","hashA"]}"""
-        )
-        assertEquals(listOf("hashA", "hashB"), merged!!.callLinks)
-    }
-
-    @Test
-    fun teamsSpecRoundTrip() {
-        val spec = VkSpecCodec.parse(VkSpecCodec.teamsJson())
-        assertNotNull(spec)
-        assertTrue(spec!!.isTeams)
-        assertEquals(VkSpecCodec.TEAMS, spec.callLink)
-
-        val hashSpec = VkSpecCodec.parse("""{"vk_call_link":"abc123"}""")
-        assertFalse(hashSpec!!.isTeams)
-    }
-
-    @Test
-    fun tokenJsonDoesNotLeakIntoParsedCallLink() {
+    fun tokenJsonRoundTrip() {
         val spec = VkSpecCodec.parse(VkSpecCodec.tokenJson("secret-token-value-123456"))
         assertNotNull(spec)
-        assertEquals("", spec!!.callLink)
-        assertEquals("secret-token-value-123456", spec.accessToken)
+        assertEquals("secret-token-value-123456", spec!!.accessToken)
         assertFalse(spec.usesStoredToken)
     }
 

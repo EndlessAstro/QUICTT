@@ -75,11 +75,11 @@ class AppRepository(context: Context) {
                 if (cur.selectedProfileId == null) {
                     next = next.copy(selectedProfileId = record.id)
                 }
-                // A profile provisioned by the router may carry VK call hashes.
-                // The engine reads the TURN source from settings, so mirror the
-                // profile's VK list there or scanning the QR would be a no-op.
+                // A profile provisioned by the router carries the "vkteams"
+                // marker. The engine reads the TURN source from settings, so
+                // mirror it there or scanning the QR would be a no-op.
                 if (vk.isNotEmpty()) {
-                    next = next.copy(turnSource = VkSpecCodec.linkJson(vk))
+                    next = next.copy(turnSource = VkSpecCodec.teamsJson())
                 }
                 next
             }
@@ -94,7 +94,7 @@ class AppRepository(context: Context) {
             var next = cur.copy(selectedProfileId = profileId)
             val curIsVk = VkSpecCodec.parse(cur.turnSource) != null
             if (vk.isNotEmpty() && (cur.turnSource.isBlank() || curIsVk)) {
-                next = next.copy(turnSource = VkSpecCodec.linkJson(vk))
+                next = next.copy(turnSource = VkSpecCodec.teamsJson())
             }
             next
         }

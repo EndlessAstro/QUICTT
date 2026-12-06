@@ -61,7 +61,9 @@ if [ -z "$IPT" ]; then
     exit 0
 fi
 
-# Allow inbound QUICTT encrypted UDP tunnel packets from WAN/LAN
+# Allow inbound QUICTT encrypted UDP tunnel packets from WAN/LAN.
+# The daemon also watches this rule every 10 s (firewall.StartFirewallWatch) and
+# re-inserts it if NDMS or awg-manager rebuild the INPUT chain without it.
 "$IPT" -C INPUT -p udp --dport "$PORT" -j ACCEPT 2>/dev/null || \
     "$IPT" -I INPUT 1 -p udp --dport "$PORT" -j ACCEPT
 log "ensured INPUT ACCEPT for udp/$PORT via $IPT"

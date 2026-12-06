@@ -237,6 +237,9 @@ func DialTURNRelayWithOptions(ctx context.Context, turnAddr string, creds TurnCr
 		if err != nil {
 			return nil, nil, fmt.Errorf("turn listen udp: %w", err)
 		}
+		// The TURN client reads through this socket; a bigger buffer keeps
+		// relay bursts from being dropped before the reader is scheduled.
+		_, _ = TunePacketBuffers(udpSock)
 		pktSock = udpSock
 		rawCloser = udpSock
 	}

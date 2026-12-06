@@ -91,24 +91,32 @@ type vkSpec struct {
 	AccessToken string   `json:"vk_access_token"`
 }
 
-func (s vkSpec) cacheKey() string {
-	return s.CallLink + "\x00" + strings.Join(s.CallLinks, "\x00") + "\x00" + s.AccessToken
-}
-
-func (s vkSpec) isEmpty() bool {
-	if s.CallLink != "" || s.AccessToken != "" {
-		return false
+// hasCallLinks reports whether a profile still carries VK call links/hashes.
+// VK disabled anonymous joins, so such a spec must be rejected with a clear
+// message instead of silently falling back.
+func (s vkSpec) hasCallLinks() bool {
+	if strings.TrimSpace(s.CallLink) != "" {
+		return true
 	}
 	for _, link := range s.CallLinks {
 		if strings.TrimSpace(link) != "" {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
+}
+
+func (s vkSpec) cacheKey() string {
+	return s.AccessToken
+}
+
+func (s vkSpec) isEmpty() bool {
+	return strings.TrimSpace(s.AccessToken) == ""
 }
 
 // vkProviderFor returns a cached VK provider when raw is a VK spec JSON object
-// ({"vk_call_link":...}, {"vk_call_links":[...]} or {"vk_access_token":...}).
+// ({"vk_access_token":...}). Call-link specs are rejected: VK no longer allows
+// anonymous joins, so only VK Teams (empty spec) and token mode work.
 func (a *turnProviderAdapter) vkProviderFor(raw string) (*turnvk.Provider, bool, error) {
 	trimmed := strings.TrimSpace(raw)
 	if !strings.HasPrefix(trimmed, "{") {
@@ -120,6 +128,9 @@ func (a *turnProviderAdapter) vkProviderFor(raw string) (*turnvk.Provider, bool,
 	}
 	spec.CallLink = strings.TrimSpace(spec.CallLink)
 	spec.AccessToken = strings.TrimSpace(spec.AccessToken)
+	if spec.hasCallLinks() {
+		return nil, true, turnvk.ErrAnonymousCallsRemoved
+	}
 	if spec.isEmpty() {
 		return nil, false, nil
 	}
@@ -131,8 +142,6 @@ func (a *turnProviderAdapter) vkProviderFor(raw string) (*turnvk.Provider, bool,
 		return a.vk, true, nil
 	}
 	provider, err := turnvk.New(turnvk.Config{
-		CallLink:    spec.CallLink,
-		CallLinks:   spec.CallLinks,
 		AccessToken: spec.AccessToken,
 	})
 	if err != nil {
@@ -477,8 +486,27 @@ func (c *Controller) AttachTun(fd int32, mtu int32) error {
 	if bufSize < 2048 {
 		bufSize = 2048
 	}
+	// Decouple the TUN read from the QUIC send. quic-go's datagram queue is
+	// short (32 datagrams) and Add blocks when it is full, so sending inline
+	// from the TUN loop throttles the tunnel to one datagram per send call and
+	// drops bursts. A small bounded queue plus a dedicated sender keeps the TUN
+	// read loop free while still applying backpressure when the link is really
+	// saturated.
+	uplinkCh := make(chan []byte, 512)
+	go func() {
+		for pkt := range uplinkCh {
+			if err := eng.SendUplink(pkt); err != nil {
+				if shouldLogRateLimited(&c.lastUplinkErrSec) {
+					c.emitLog(fmt.Sprintf("[TUN] uplink send err (len=%d): %v", len(pkt), err))
+				}
+			} else if c.loggedFirstUplink.CompareAndSwap(false, true) {
+				c.emitLog(fmt.Sprintf("[TUN] first uplink pkt len=%d", len(pkt)))
+			}
+		}
+	}()
 	go func() {
 		defer close(doneCh)
+		defer close(uplinkCh)
 		buf := make([]byte, bufSize)
 		for {
 			n, err := tunF.Read(buf)
@@ -494,12 +522,10 @@ func (c *Controller) AttachTun(fd int32, mtu int32) error {
 			}
 			pkt := make([]byte, n)
 			copy(pkt, buf[:n])
-			if err := eng.SendUplink(pkt); err != nil {
-				if shouldLogRateLimited(&c.lastUplinkErrSec) {
-					c.emitLog(fmt.Sprintf("[TUN] uplink send err (len=%d): %v", len(pkt), err))
-				}
-			} else if c.loggedFirstUplink.CompareAndSwap(false, true) {
-				c.emitLog(fmt.Sprintf("[TUN] first uplink pkt len=%d", len(pkt)))
+			select {
+			case uplinkCh <- pkt:
+			case <-doneCh:
+				return
 			}
 		}
 	}()

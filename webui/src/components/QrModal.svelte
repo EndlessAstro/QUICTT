@@ -8,19 +8,18 @@
   export let onClose = () => {};
 
   let hostOverride = '';
-  let vkOverride = '';
   let uri = '';
   let qrSvg = '';
   let loading = false;
   let generatingVk = false;
-  let generatingHash = false;
+  let vkTeams = false;
   let error = '';
   let copied = false;
 
   onMount(() => {
     hostOverride = defaultHost || '';
     if (client) {
-      vkOverride = client.vk || '';
+      vkTeams = !!client.vk;
       uri = client.uri || '';
       refreshURI();
     }
@@ -33,7 +32,8 @@
     try {
       const q = new URLSearchParams();
       if (hostOverride.trim()) q.set('host', hostOverride.trim());
-      if (vkOverride.trim()) q.set('vk', vkOverride.trim());
+      // VK Teams is a marker, never a link: the client mints its own call.
+      if (vkTeams) q.set('vk', 'vkteams');
       const qs = q.toString();
       const res = await apiGet(`/api/clients/${encodeURIComponent(client.id)}/uri${qs ? `?${qs}` : ''}`);
       uri = res.uri;
@@ -58,9 +58,8 @@
     error = '';
     try {
       const res = await apiPost('/api/vk/teams/call', {});
-      const link = (res.vk || '').trim();
-      if (!link) throw new Error('Сервер не вернул VK-режим');
-      vkOverride = vkOverride.trim() ? `${vkOverride.trim()}\n${link}` : link;
+      if ((res.vk || '').trim() !== 'vkteams') throw new Error('Сервер не вернул режим VK Teams');
+      vkTeams = true;
       await refreshURI();
     } catch (e) {
       error = e.message;
@@ -69,20 +68,9 @@
     }
   }
 
-  async function generateVkHash() {
-    generatingHash = true;
-    error = '';
-    try {
-      const res = await apiPost('/api/vk/teams/call?mint=1', {});
-      const link = (res.join_link || '').trim();
-      if (!link) throw new Error('Сервер не вернул хеш звонка');
-      vkOverride = vkOverride.trim() ? `${vkOverride.trim()}\n${link}` : link;
-      await refreshURI();
-    } catch (e) {
-      error = e.message;
-    } finally {
-      generatingHash = false;
-    }
+  async function disableVkTeams() {
+    vkTeams = false;
+    await refreshURI();
   }
 
   async function copyURI() {
@@ -124,39 +112,27 @@
     </div>
 
     <div class="field">
-      <label for="qr-vk">VK Calls: ссылки или хеши звонков (по одному в строке, режим hash — без токена)</label>
-      <div style="display:flex;gap:0.5rem;align-items:flex-start;">
-        <textarea
-          id="qr-vk"
-          class="input mono"
-          rows="2"
-          bind:value={vkOverride}
-          placeholder={'https://vk.com/call/join/…\nhttps://vk.com/call/join/…'}
-          on:change={refreshURI}
-          style="resize:vertical;"
-        ></textarea>
-        <button type="button" class="btn btn-sm" on:click={refreshURI}>Обновить</button>
+      <label for="qr-vk">Режим VK</label>
+      <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+        {#if vkTeams}
+          <span class="badge badge-success">VK Teams (авто) включён</span>
+          <button type="button" class="btn btn-sm" on:click={disableVkTeams}>Выключить</button>
+        {:else}
+          <button
+            type="button"
+            class="btn btn-sm"
+            disabled={generatingVk}
+            on:click={enableVkTeams}
+            title="Клиент сам создаст звонок и получит TURN-учётки (VK отключил анонимный вход по чужим ссылкам)"
+          >
+            {generatingVk ? 'Генерация...' : 'Включить VK Teams (авто)'}
+          </button>
+        {/if}
       </div>
-      <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.35rem;">
-        <button
-          type="button"
-          class="btn btn-sm"
-          disabled={generatingHash}
-          on:click={generateVkHash}
-          title="Создать звонок VK Teams на сервере и подставить его хеш (join_link) в профиль"
-        >
-          {generatingHash ? 'Генерация...' : 'Сгенерировать VK-хеш'}
-        </button>
-        <button
-          type="button"
-          class="btn btn-sm"
-          disabled={generatingVk}
-          on:click={enableVkTeams}
-          title="Подставить маркер vkteams: клиент сам создаст звонок и получит TURN-учётки (VK отключил анонимный вход по чужим ссылкам)"
-        >
-          {generatingVk ? 'Генерация...' : 'Включить VK Teams (авто)'}
-        </button>
-      </div>
+      <p style="margin:0;color:var(--text-muted);font-size:0.78rem;">
+        Профиль не содержит ни ссылки на звонок, ни токена: клиент регистрируется как анонимный гость VK Teams,
+        сам создаёт звонок и получает TURN-учётки при подключении.
+      </p>
     </div>
 
     <div class="qr-box">

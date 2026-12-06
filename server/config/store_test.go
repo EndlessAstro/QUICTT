@@ -97,18 +97,17 @@ func TestStoreClientCRUDIPAllocationAndAuthStates(t *testing.T) {
 	}
 }
 
-func TestClientURIEmbedsVKHashOnly(t *testing.T) {
+func TestClientURIEmbedsVKTeamsMarkerOnly(t *testing.T) {
 	st, err := LoadOrInit(t.TempDir())
 	if err != nil {
 		t.Fatalf("LoadOrInit: %v", err)
 	}
-	const link = "https://vk.com/call/join/abcDEF123"
-	rec, err := st.AddClient("phone", 0, link)
+	rec, err := st.AddClient("phone", 0, protocol.VKTeamsMarkerValue)
 	if err != nil {
 		t.Fatalf("AddClient: %v", err)
 	}
-	if rec.VK != link {
-		t.Fatalf("stored VK = %q, want %q", rec.VK, link)
+	if rec.VK != protocol.VKTeamsMarkerValue {
+		t.Fatalf("stored VK = %q, want %q", rec.VK, protocol.VKTeamsMarkerValue)
 	}
 
 	uri, err := st.ClientURI(rec.ID, "", "turn")
@@ -119,11 +118,11 @@ func TestClientURIEmbedsVKHashOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeURI: %v", err)
 	}
-	if prof.VK != link {
-		t.Fatalf("profile VK = %q, want %q", prof.VK, link)
+	if prof.VK != protocol.VKTeamsMarkerValue {
+		t.Fatalf("profile VK = %q, want %q", prof.VK, protocol.VKTeamsMarkerValue)
 	}
 
-	overrideURI, err := st.ClientURI(rec.ID, "", "turn", "overrideHash7")
+	overrideURI, err := st.ClientURI(rec.ID, "", "turn", protocol.VKTeamsMarkerValue)
 	if err != nil {
 		t.Fatalf("ClientURI override: %v", err)
 	}
@@ -131,34 +130,20 @@ func TestClientURIEmbedsVKHashOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeURI override: %v", err)
 	}
-	if override.VK != "overrideHash7" {
+	if override.VK != protocol.VKTeamsMarkerValue {
 		t.Fatalf("override VK = %q", override.VK)
 	}
 
-	multi := link + "\nhttps://vk.com/call/join/secondHash8"
-	multiRec, err := st.AddClient("phone-multi", 0, multi)
-	if err != nil {
-		t.Fatalf("AddClient multiple VK links: %v", err)
-	}
-	multiURI, err := st.ClientURI(multiRec.ID, "", "turn")
-	if err != nil {
-		t.Fatalf("ClientURI multiple VK links: %v", err)
-	}
-	multiProf, err := protocol.DecodeURI(multiURI)
-	if err != nil {
-		t.Fatalf("DecodeURI multiple VK links: %v", err)
-	}
-	if multiProf.VK != multi {
-		t.Fatalf("multi profile VK = %q, want %q", multiProf.VK, multi)
-	}
-	if links, err := protocol.ParseVKLinks(multiProf.VK); err != nil || len(links) != 2 {
-		t.Fatalf("ParseVKLinks = %v, %v", links, err)
-	}
-
-	if _, err := st.AddClient("bad", 0, "https://oauth.vk.com/blank.html#access_token=vk1.a.secret"); err == nil {
-		t.Fatal("access tokens must be rejected")
-	}
-	if _, err := st.AddClient("bad-multi", 0, "goodHash1\ntoken=leak"); err == nil {
-		t.Fatal("a token hidden in a multi-link field must be rejected")
+	// VK disabled anonymous call joins: links and hashes must be rejected.
+	for _, bad := range []string{
+		"https://vk.com/call/join/abcDEF123",
+		"overrideHash7",
+		"https://vk.com/call/join/abcDEF123\nhttps://vk.com/call/join/secondHash8",
+		"https://oauth.vk.com/blank.html#access_token=vk1.a.secret",
+		"goodHash1\ntoken=leak",
+	} {
+		if _, err := st.AddClient("bad", 0, bad); err == nil {
+			t.Fatalf("expected %q to be rejected", bad)
+		}
 	}
 }

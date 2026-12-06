@@ -34,3 +34,22 @@ func TestOpenUDPReturnsResult(t *testing.T) {
 		}
 	}
 }
+
+func TestRulePresentRejectsInvalidPort(t *testing.T) {
+	for _, port := range []int{-1, 0, 70000} {
+		state := RulePresent(port)
+		if state.Checked || state.Present {
+			t.Fatalf("RulePresent(%d) = %+v, want unchecked", port, state)
+		}
+	}
+}
+
+func TestRulePresentReportsState(t *testing.T) {
+	state := RulePresent(56000)
+	if state.Detail == "" {
+		t.Fatal("RulePresent returned no detail")
+	}
+	if state.Present && !state.Checked {
+		t.Fatal("Present implies Checked")
+	}
+}

@@ -130,23 +130,27 @@ func TestParseTurnCredentialsString(t *testing.T) {
 	}
 }
 
-func TestVKSpecAcceptsMultipleLinksAndCaches(t *testing.T) {
+func TestVKSpecRejectsCallLinksAndCachesToken(t *testing.T) {
 	adapter := &turnProviderAdapter{}
 
-	first, ok, err := adapter.vkProviderFor(`{"vk_call_links":["abc123","https://vk.com/call/join/def456"]}`)
+	for _, spec := range []string{
+		`{"vk_call_links":["abc123","https://vk.com/call/join/def456"]}`,
+		`{"vk_call_link":"abc123\nhttps://vk.com/call/join/def456"}`,
+		`{"vk_call_links":["vkteams"]}`,
+	} {
+		if _, ok, err := adapter.vkProviderFor(spec); !ok || err == nil {
+			t.Fatalf("%s: call links must be rejected with an error, ok=%v err=%v", spec, ok, err)
+		}
+	}
+
+	token := `{"vk_access_token":"user-token"}`
+	first, ok, err := adapter.vkProviderFor(token)
 	if err != nil || !ok || first == nil {
-		t.Fatalf("vk_call_links: ok=%v err=%v", ok, err)
+		t.Fatalf("vk_access_token: ok=%v err=%v", ok, err)
 	}
-	again, ok, err := adapter.vkProviderFor(`{"vk_call_links":["abc123","https://vk.com/call/join/def456"]}`)
+	again, ok, err := adapter.vkProviderFor(token)
 	if err != nil || !ok || again != first {
-		t.Fatalf("provider must be cached for the same spec: ok=%v err=%v", ok, err)
-	}
-	legacy, ok, err := adapter.vkProviderFor("{\"vk_call_link\":\"abc123\\nhttps://vk.com/call/join/def456\"}")
-	if err != nil || !ok || legacy == first {
-		t.Fatalf("newline form must parse as a different cache key: ok=%v err=%v", ok, err)
-	}
-	if _, ok, err := adapter.vkProviderFor(`{"vk_call_links":["abc123","token=leak"]}`); !ok || err == nil {
-		t.Fatalf("token inside a link list must be rejected: ok=%v err=%v", ok, err)
+		t.Fatalf("provider must be cached for the same token: ok=%v err=%v", ok, err)
 	}
 	if _, ok, _ := adapter.vkProviderFor(`{"urls":["turn:203.0.113.10:3478"]}`); ok {
 		t.Fatal("regular TURN JSON must not be treated as a VK spec")

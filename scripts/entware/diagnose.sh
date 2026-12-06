@@ -21,11 +21,23 @@ else
 fi
 
 say "iptables INPUT rules mentioning udp/$PORT"
-if command -v iptables >/dev/null 2>&1; then
-    iptables -S INPUT 2>/dev/null | grep -E "dport ${PORT}([[:space:]]|$)" || echo "  no matching rule (run as root?)"
+# Prefer the Entware binary: NDMS and awg-manager write to the very same
+# /opt/sbin/iptables backend, while $PATH may resolve something else.
+IPT=""
+for cand in /opt/sbin/iptables /usr/sbin/iptables /sbin/iptables; do
+    [ -x "$cand" ] && { IPT="$cand"; break; }
+done
+[ -n "$IPT" ] || IPT=$(command -v iptables 2>/dev/null || true)
+if [ -n "$IPT" ]; then
+    echo "  using $IPT"
+    "$IPT" -S INPUT 2>/dev/null | grep -E "dport ${PORT}([[:space:]]|$)" || echo "  no matching rule (run as root?)"
 else
     echo "  iptables not installed"
 fi
+
+say "QUICTT daemon watchdog state"
+echo "  The daemon re-checks this rule every 10 s and reports it as"
+echo "  firewall_rule_present in /api/status (127.0.0.1:2223)."
 
 say "nftables rules mentioning udp/$PORT"
 if command -v nft >/dev/null 2>&1; then

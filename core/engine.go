@@ -395,6 +395,7 @@ func (e *ClientEngine) dialOneStream(
 		if listenErr != nil {
 			return nil, fmt.Errorf("listen udp: %w", listenErr)
 		}
+		_, _ = transport.TunePacketBuffers(rawUDP)
 		directConn, wrapErr := obfs.WrapDirectPacketConn(rawUDP, e.obfsKey)
 		if wrapErr != nil {
 			_ = rawUDP.Close()

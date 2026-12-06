@@ -232,58 +232,44 @@ func TestTokenFlowIssuesIndependentCredentialsPerStream(t *testing.T) {
 	}
 }
 
-func TestHashFlowUsesJoinLink(t *testing.T) {
-	f := &fixture{}
-	srv := newFixtureServer(t, f)
-	defer srv.Close()
-
-	p, err := New(Config{
-		CallLink:          "https://vk.com/call/join/abcDEF123?from=share",
-		VKMeBase:          srv.URL,
-		OKAPIBase:         srv.URL,
-		AllowInsecureHTTP: true,
-		MinSpacing:        time.Millisecond,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
+func TestAnonymousCallsAreRejected(t *testing.T) {
+	if _, err := ParseVKLinkSpec("abcDEF123"); err == nil {
+		t.Fatal("expected call hash to be rejected")
 	}
-	creds, err := p.GetCredentials(t.Context())
+	if _, err := ParseVKLinkSpec("https://vk.com/call/join/abcDEF123"); err == nil {
+		t.Fatal("expected call link to be rejected")
+	}
+	got, err := ParseVKLinkSpec(VKTeamsMarker)
 	if err != nil {
-		t.Fatalf("GetCredentials: %v", err)
+		t.Fatalf("teams marker rejected: %v", err)
+	}
+	if got != VKTeamsMarker {
+		t.Fatalf("marker = %q, want %q", got, VKTeamsMarker)
+	}
+}
+
+func TestTeamsIsTheDefaultFlow(t *testing.T) {
+	f := &teamsFixture{}
+	p := newTeamsProvider(t, f)
+
+	if !p.teams {
+		t.Fatal("Teams must be the default flow without an access token")
+	}
+	creds, err := p.GetCredentialsForStream(t.Context(), 1)
+	if err != nil {
+		t.Fatalf("stream 1: %v", err)
 	}
 	if creds.Username == "" || len(creds.URLs) == 0 {
 		t.Fatalf("empty credentials: %+v", creds)
 	}
-	f.mu.Lock()
-	join := f.lastForm["joinLink"]
-	f.mu.Unlock()
-	link := f.combinedLink()
-	if join != "abcDEF123" {
-		t.Fatalf("joinLink = %q, want hash", join)
-	}
-	if link != "https://vk.ru/call/join/abcDEF123" {
-		t.Fatalf("link = %q", link)
+	if f.guests != 1 || f.calls != 1 {
+		t.Fatalf("guest/call = %d/%d, want 1/1", f.guests, f.calls)
 	}
 }
 
-func TestMultipleHashLinksRotateAndFallBack(t *testing.T) {
-	f := &fixture{badLinks: map[string]bool{"deadHashA": true}}
-	srv := newFixtureServer(t, f)
-	defer srv.Close()
-
-	p, err := New(Config{
-		CallLink:          "https://vk.com/call/join/deadHashA\nliveHashB,https://vk.com/call/join/liveHashC",
-		VKMeBase:          srv.URL,
-		OKAPIBase:         srv.URL,
-		AllowInsecureHTTP: true,
-		MinSpacing:        time.Millisecond,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if len(p.hashes) != 3 {
-		t.Fatalf("hashes = %v, want 3 unique links", p.hashes)
-	}
+func TestTeamsStreamsShareOneGuest(t *testing.T) {
+	f := &teamsFixture{}
+	p := newTeamsProvider(t, f)
 
 	first, err := p.GetCredentialsForStream(t.Context(), 1)
 	if err != nil {
@@ -293,161 +279,26 @@ func TestMultipleHashLinksRotateAndFallBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stream 2: %v", err)
 	}
-	third, err := p.GetCredentialsForStream(t.Context(), 3)
-	if err != nil {
-		t.Fatalf("stream 3: %v", err)
+	if first.Username != second.Username || first.Password != second.Password {
+		t.Fatal("streams in one guest group must share the same allocation")
 	}
-	if first.Username == "" || second.Username == "" || third.Username == "" {
-		t.Fatalf("empty credentials: %+v %+v %+v", first, second, third)
-	}
-	if first.Username == second.Username || second.Username == third.Username {
-		t.Fatalf("credentials must be independent per stream")
-	}
-
-	links := f.links()
-	if countSubstring(links, "deadHashA") != 1 {
-		t.Fatalf("dead link must be tried once then cooled down, links=%v", links)
-	}
-	if countSubstring(links, "liveHashB") == 0 || countSubstring(links, "liveHashC") == 0 {
-		t.Fatalf("healthy links were not used: %v", links)
+	if f.calls != 1 {
+		t.Fatalf("expected one minted call, got %d", f.calls)
 	}
 }
 
-func TestCaptchaLinkIsSkippedForTheNextHash(t *testing.T) {
-	f := &fixture{captchaLinks: map[string]bool{"captchaHashA": true}}
-	srv := newFixtureServer(t, f)
-	defer srv.Close()
-
+func TestTeamsTransportErrorDoesNotLeakCredentials(t *testing.T) {
 	p, err := New(Config{
-		CallLinks:         []string{"captchaHashA", "healthyHashB"},
-		VKMeBase:          srv.URL,
-		OKAPIBase:         srv.URL,
-		AllowInsecureHTTP: true,
-		MinSpacing:        time.Millisecond,
+		HTTPClient: &http.Client{Transport: failingTransport{}},
+		MinSpacing: time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	creds, err := p.GetCredentialsForStream(t.Context(), 1)
-	if err != nil {
-		t.Fatalf("captcha on one call must not break the pool: %v", err)
-	}
-	if creds.Username == "" {
-		t.Fatal("empty credentials")
-	}
-	if got := countSubstring(f.links(), "captchaHashA"); got != 1 {
-		t.Fatalf("captcha call used %d times, want 1: %v", got, f.links())
-	}
-	// The captcha-protected call stays in cooldown for the next stream.
-	if _, err := p.GetCredentialsForStream(t.Context(), 2); err != nil {
-		t.Fatalf("stream 2: %v", err)
-	}
-	if got := countSubstring(f.links(), "captchaHashA"); got != 1 {
-		t.Fatalf("cooling captcha call was retried: %v", f.links())
-	}
-}
-
-func TestAllHashLinksFailingDoesNotLeakHashes(t *testing.T) {
-	const hashA = "deadSecretHashA"
-	const hashB = "deadSecretHashB"
-	f := &fixture{badLinks: map[string]bool{hashA: true, hashB: true}}
-	srv := newFixtureServer(t, f)
-	defer srv.Close()
-
-	p, err := New(Config{
-		CallLink:          hashA + "\n" + hashB,
-		VKMeBase:          srv.URL,
-		OKAPIBase:         srv.URL,
-		AllowInsecureHTTP: true,
-		MinSpacing:        time.Millisecond,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	_, err = p.GetCredentials(t.Context())
-	if err == nil {
-		t.Fatal("expected error when every call link is dead")
-	}
-	if strings.Contains(err.Error(), hashA) || strings.Contains(err.Error(), hashB) {
-		t.Fatalf("error leaks a call hash: %v", err)
-	}
-	if got := countSubstring(f.links(), hashA); got != 1 {
-		t.Fatalf("hash A calls = %d, want 1", got)
-	}
-	if got := countSubstring(f.links(), hashB); got != 1 {
-		t.Fatalf("hash B calls = %d, want 1", got)
-	}
-}
-
-func TestCaptchaIsReportedWithoutSolving(t *testing.T) {
-	f := &fixture{captcha: true}
-	srv := newFixtureServer(t, f)
-	defer srv.Close()
-
-	p, err := New(Config{
-		CallLink:          "abcDEF123",
-		VKMeBase:          srv.URL,
-		OKAPIBase:         srv.URL,
-		AllowInsecureHTTP: true,
-		MinSpacing:        time.Millisecond,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	_, err = p.GetCredentials(t.Context())
-	if err == nil {
-		t.Fatal("expected captcha error")
-	}
-	if !IsCaptcha(err) {
-		t.Fatalf("IsCaptcha(%v) = false", err)
-	}
-	if strings.Contains(err.Error(), "redirect_uri") {
-		t.Fatalf("error leaks raw API payload: %v", err)
-	}
-}
-
-func TestFloodErrorIsTyped(t *testing.T) {
-	f := &fixture{flood: true}
-	srv := newFixtureServer(t, f)
-	defer srv.Close()
-
-	p, err := New(Config{
-		CallLink:          "abcDEF123",
-		VKMeBase:          srv.URL,
-		OKAPIBase:         srv.URL,
-		AllowInsecureHTTP: true,
-		MinSpacing:        time.Millisecond,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	_, err = p.GetCredentials(t.Context())
-	if err == nil || !IsFlood(err) {
-		t.Fatalf("expected flood error, got %v", err)
-	}
-}
-
-func TestNormalizeCallLink(t *testing.T) {
-	cases := map[string]string{
-		"abcDEF123":                                    "abcDEF123",
-		"https://vk.com/call/join/abcDEF123":           "abcDEF123",
-		"https://vk.ru/call/join/abcDEF123/":           "abcDEF123",
-		"https://m.vk.com/call/join/abcDEF123?from=qr": "abcDEF123",
-		"  https://vk.com/call/join/abcDEF123#frag  ":  "abcDEF123",
-	}
-	for input, want := range cases {
-		got, err := NormalizeCallLink(input)
-		if err != nil {
-			t.Fatalf("%q: %v", input, err)
-		}
-		if got != want {
-			t.Fatalf("%q -> %q, want %q", input, got, want)
-		}
-	}
-	for _, bad := range []string{"", "   ", "https://example.com/foo", "https://vk.com/call/join/", "hash with spaces"} {
-		if _, err := NormalizeCallLink(bad); err == nil {
-			t.Fatalf("%q: expected error", bad)
-		}
+	if _, err := p.GetCredentials(context.Background()); err == nil {
+		t.Fatal("expected transport error")
+	} else if strings.Contains(err.Error(), "token") {
+		t.Fatalf("error leaks a token: %v", err)
 	}
 }
 
@@ -526,26 +377,9 @@ func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	return nil, errors.New("dial tcp: connection refused")
 }
 
-func TestTransportErrorDoesNotLeakCallLink(t *testing.T) {
-	const hash = "secretCallHash123"
-	p, err := New(Config{
-		CallLink:   hash,
-		HTTPClient: &http.Client{Transport: failingTransport{}},
-		MinSpacing: time.Millisecond,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if _, err := p.GetCredentials(context.Background()); err == nil {
-		t.Fatal("expected transport error")
-	} else if strings.Contains(err.Error(), hash) {
-		t.Fatalf("error leaks the VK call link: %v", err)
-	}
-}
-
 func TestFloodBackoffDoublesAndResets(t *testing.T) {
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	p, err := New(Config{CallLink: "abcDEF123", Now: func() time.Time { return now }, MinSpacing: time.Millisecond})
+	p, err := New(Config{Now: func() time.Time { return now }, MinSpacing: time.Millisecond})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

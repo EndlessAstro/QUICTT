@@ -2,6 +2,27 @@
 
 Все значимые изменения в проекте QUICTT фиксируются в этом файле в формате [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
+## [0.3.9] - 2026-12-06
+
+### Removed
+- **Анонимные звонки VK удалены целиком.** VK отвечает на `messages.getCallPreview` ошибкой `error 960` («anonymous calls are disabled»), поэтому из `core/turnvk` убраны `CallLink`, `CallLinks`, `NormalizeCallLink`, hash-ветка, пул хешей и cooldown'ы мёртвых ссылок. Остались два режима: **VK Teams (авто)** — по умолчанию, и **токен VK**. Попытка использовать ссылку возвращает `turnvk.ErrAnonymousCallsRemoved`.
+- **Поле VK в профиле теперь только маркер.** `protocol.ValidateVKLink`/`ParseVKLinks` принимают единственное значение `vkteams`; `MaxVKLinks = 1`. Ссылки, хеши и токены отклоняются при разборе `quictt://`.
+- **CLI `-vk-link`** принимает только `vkteams`.
+- **Android:** из `VkSpecCodec` удалены `linkJson`, `callLinks`, `MAX_LINKS`; из «Настроек» — чип «Ссылка / хеш звонка» и поле ввода. `ProfileUriParser` проверяет только маркер. Старый профиль со ссылкой даёт понятную ошибку вместо молчаливого отказа при подключении.
+- **Web UI:** в «Клиентах» и окне QR вместо поля VK-ссылок — кнопка «Включить VK Teams (авто)»; кнопка «Сгенерировать VK-хеш» и `POST /api/vk/teams/call?mint=1` удалены.
+
+### Added
+- **Watchdog файрвола:** сервер проверяет правило `INPUT udp/<port> ACCEPT` каждые 10 секунд и переустанавливает его, если NDMS или `awg-manager` пересобрали цепочку (`firewall.RulePresent`/`EnsurePort`, `/opt/sbin/iptables` в приоритете). Состояние отдаётся в `/api/status` как `firewall_rule_present` / `firewall_rule_checked` / `firewall_rule_detail`.
+- **Spray-диспетчер пула:** крупные пакеты раздаются round-robin по всем здоровым TURN-релеям, мелкие (≤ 128 байт) и первые 64 пакета потока держатся на лучшем релее. Один поток больше не заперт на одном релее — главная причина низкой скорости.
+- **Round-robin даунлинка на сервере:** обратные пакеты крупнее 128 байт идут по всем соединениям клиента по кругу (`clientSlot.downlinkIdx`), мелкие держат sticky-соединение.
+- **Сокетные буферы 4 МБ** на сервере и на клиенте (TURN UDP и direct), `TunePacketBuffers` в `core/transport`.
+- **`quictt-diagnose`** показывает, каким бинарём `iptables` пользуется роутер, и напоминает про watchdog.
+
+### Changed
+- **MTU по умолчанию 1360** (было 1280), `InitialPacketSize` 1400, **9 потоков TURN по умолчанию** (было 6) — как в qWDTT.
+- **Android TUN-loop развязан:** чтение TUN и `SendUplink` идут в разных горутинах через очередь на 512 пакетов, чтобы не упираться в 32-датаграммную очередь quic-go.
+- **`S99quictt`:** `stop` больше не вызывает `killall` (не убивает сам себя и обновление), ждёт завершения процесса и не оставляет устаревший pidfile; `install.sh` дополнительно гасит «зависший» старый процесс перед заменой бинарника (переменная релиза переименована в `BIN_RELEASE`).
+
 ## [0.3.7] - 2026-12-06
 
 ### Added

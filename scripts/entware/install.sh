@@ -1,4 +1,4 @@
-#!/bin/sh
+﻿#!/bin/sh
 # QUICTT Entware / Netcraze / Keenetic installer
 # Usage:
 #   wget -qO- https://raw.githubusercontent.com/EndlessAstro/QUICTT/main/scripts/entware/install.sh | sh
@@ -10,6 +10,7 @@ REPO="EndlessAstro/QUICTT"
 RELEASE_BASE="${QUICTT_RELEASE_BASE_URL:-https://github.com/$REPO/releases/latest/download}"
 RAW_BASE="${QUICTT_RAW_BASE_URL:-https://raw.githubusercontent.com/$REPO/main/scripts/entware}"
 BIN_PATH="/opt/bin/quictt-server"
+BIN_NAME="quictt-server"
 CONF_DIR="/opt/etc/quictt"
 INIT_PATH="/opt/etc/init.d/S99quictt"
 HOOK_PATH="/opt/etc/ndm/netfilter.d/100-quictt.sh"
@@ -79,8 +80,8 @@ verify_sha256() {
 [ -d /opt/bin ] || fail "Entware (/opt) not found. Please mount Entware first."
 
 ARCH=$(detect_arch)
-BIN_NAME="quictt-server-linux-$ARCH"
-log "Detected architecture: $ARCH ($BIN_NAME)"
+BIN_RELEASE="quictt-server-linux-$ARCH"
+log "Detected architecture: $ARCH ($BIN_RELEASE)"
 
 mkdir -p "$TMP_DIR" "$CONF_DIR" /opt/etc/init.d /opt/etc/ndm/netfilter.d
 
@@ -90,15 +91,15 @@ else
     SCRIPT_DIR=""
 fi
 
-if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/$BIN_NAME" ]; then
-    log "Using local binary: $SCRIPT_DIR/$BIN_NAME"
-    cp "$SCRIPT_DIR/$BIN_NAME" "$TMP_DIR/$BIN_NAME"
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/$BIN_RELEASE" ]; then
+    log "Using local binary: $SCRIPT_DIR/$BIN_RELEASE"
+    cp "$SCRIPT_DIR/$BIN_RELEASE" "$TMP_DIR/$BIN_NAME"
     if [ -f "$SCRIPT_DIR/SHA256SUMS.txt" ]; then
         verify_sha256 "$TMP_DIR/$BIN_NAME" "$SCRIPT_DIR/SHA256SUMS.txt"
     fi
 else
-    log "Downloading $BIN_NAME from $RELEASE_BASE..."
-    download_file "$RELEASE_BASE/$BIN_NAME" "$TMP_DIR/$BIN_NAME"
+    log "Downloading $BIN_RELEASE from $RELEASE_BASE..."
+    download_file "$RELEASE_BASE/$BIN_RELEASE" "$TMP_DIR/$BIN_NAME"
     if download_file "$RELEASE_BASE/SHA256SUMS.txt" "$TMP_DIR/SHA256SUMS.txt" 2>/dev/null; then
         verify_sha256 "$TMP_DIR/$BIN_NAME" "$TMP_DIR/SHA256SUMS.txt"
     fi
@@ -106,6 +107,17 @@ fi
 
 if [ -x "$INIT_PATH" ]; then
     "$INIT_PATH" stop >/dev/null 2>&1 || true
+fi
+# A running daemon may have been started by an older init script that kept a
+# stale pidfile; make sure nothing holds the old binary before replacing it.
+if command -v pidof >/dev/null 2>&1; then
+    old_pid=$(pidof "$BIN_RELEASE" 2>/dev/null | awk '{print $1}')
+    if [ -n "$old_pid" ]; then
+        log "Stopping leftover $BIN_RELEASE (pid $old_pid)"
+        kill "$old_pid" 2>/dev/null || true
+        sleep 1
+        kill -9 "$old_pid" 2>/dev/null || true
+    fi
 fi
 
 cp "$TMP_DIR/$BIN_NAME" "$BIN_PATH"

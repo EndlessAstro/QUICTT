@@ -15,9 +15,23 @@ import (
 	"github.com/EndlessAstro/QUICTT/core/protocol"
 	"github.com/EndlessAstro/QUICTT/core/transport"
 	"github.com/EndlessAstro/QUICTT/server/config"
+	"github.com/EndlessAstro/QUICTT/server/firewall"
 	"github.com/EndlessAstro/QUICTT/server/tun"
 	"github.com/quic-go/quic-go"
 )
+
+// sprayPriorityBytes mirrors transport.SprayPriorityBytes: small packets (TCP
+// ACKs, DNS) keep a sticky downlink connection, bulk packets round-robin.
+const sprayPriorityBytes = 128
+
+// firewallWatchInterval is how often the watchdog re-checks the inbound UDP
+// accept rule. Managers rebuild the INPUT chain far less often than this.
+const firewallWatchInterval = 10 * time.Second
+
+// udpSocketBuffer is the requested SO_RCVBUF/SO_SNDBUF size for the tunnel
+// socket. At 50+ Mbit/s with ~1360-byte packets the server handles several
+// thousand datagrams per second; the default 208 KiB buffer overflows in bursts.
+const udpSocketBuffer = 4 << 20
 
 // ActiveClientSnapshot summarizes live connection state for telemetry and Web UI.
 type ActiveClientSnapshot struct {
@@ -46,6 +60,8 @@ type clientSlot struct {
 	name     string
 	ipStr    string
 	conns    []*activeConn
+	// downlinkIdx round-robins bulk downlink packets over conns.
+	downlinkIdx int
 }
 
 type reverseFlowEntry struct {
@@ -76,6 +92,13 @@ type Server struct {
 	loggedFirstDownlink atomic.Bool
 	lastUplinkErrSec    atomic.Int64
 	lastDownlinkErrSec  atomic.Int64
+
+	firewallMu      sync.Mutex
+	firewallPort    int
+	firewallWatchOn bool
+	firewallPresent atomic.Bool
+	firewallChecked atomic.Bool
+	firewallDetail  atomic.Value // string
 }
 
 // NewServer constructs a Server bound to store and tunDev. Call Start(ctx) to listen.
@@ -127,6 +150,15 @@ func (s *Server) Start(ctx context.Context) error {
 	rawConn, err := net.ListenUDP(network, udpAddr)
 	if err != nil {
 		return fmt.Errorf("listen udp %q (%s): %w (verify port is not used by another VPN daemon)", cfg.ListenAddr, network, err)
+	}
+	// Large socket buffers keep a 50+ Mbit/s burst from being dropped while the
+	// Go scheduler is busy. Kernels clamp the value to net.core.rmem_max, so a
+	// failure here is informational only.
+	if err := rawConn.SetReadBuffer(udpSocketBuffer); err != nil {
+		log.Printf("[SOCKET] read buffer: %v (set net.core.rmem_max on the router for full throughput)", err)
+	}
+	if err := rawConn.SetWriteBuffer(udpSocketBuffer); err != nil {
+		log.Printf("[SOCKET] write buffer: %v", err)
 	}
 
 	dual, err := obfs.WrapDualPacketConn(rawConn, obfsKey)
@@ -193,6 +225,88 @@ func (s *Server) ReceivedPackets() uint64 {
 		return 0
 	}
 	return s.dual.ReceivedPackets()
+}
+
+// DisableFirewallWatch turns the firewall watchdog off (used with -no-firewall).
+func (s *Server) DisableFirewallWatch() {
+	s.firewallMu.Lock()
+	s.firewallWatchOn = false
+	s.firewallMu.Unlock()
+}
+
+// StartFirewallWatch keeps the inbound UDP accept rule for port in place.
+//
+// awg-manager and NDMS rebuild the INPUT chain on reload and drop foreign rules,
+// which silently makes the tunnel unreachable while the process keeps running.
+// The watchdog re-applies the rule within one interval when it disappears.
+func (s *Server) StartFirewallWatch(port int) {
+	if port <= 0 || port > 65535 {
+		return
+	}
+	s.firewallMu.Lock()
+	if s.firewallWatchOn && s.firewallPort == port {
+		s.firewallMu.Unlock()
+		return
+	}
+	s.firewallPort = port
+	s.firewallWatchOn = true
+	s.firewallMu.Unlock()
+
+	s.refreshFirewallState(port)
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.firewallWatchLoop(port)
+	}()
+}
+
+func (s *Server) firewallWatchLoop(port int) {
+	ticker := time.NewTicker(firewallWatchInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		s.firewallMu.Lock()
+		on := s.firewallWatchOn && s.firewallPort == port
+		s.firewallMu.Unlock()
+		if !on {
+			return
+		}
+		if s.refreshFirewallState(port) {
+			log.Printf("[FIREWALL] udp/%d accept rule disappeared (chain rebuilt?); restored it", port)
+		}
+	}
+}
+
+// refreshFirewallState updates the cached rule state and re-applies the rule
+// when it is confirmed missing. It reports whether a restore happened.
+func (s *Server) refreshFirewallState(port int) bool {
+	state := firewall.RulePresent(port)
+	restored := false
+	if state.Checked && !state.Present {
+		_, state = firewall.EnsurePort(port)
+		restored = state.Present
+		if !restored {
+			log.Printf("[FIREWALL] udp/%d rule is missing and could not be restored: %s", port, state.Detail)
+		}
+	}
+	s.firewallPresent.Store(state.Present)
+	s.firewallChecked.Store(state.Checked)
+	s.firewallDetail.Store(state.Detail)
+	return restored
+}
+
+// FirewallRuleState exposes the last known firewall rule state for /api/status.
+func (s *Server) FirewallRuleState() (present, checked bool, detail string) {
+	present = s.firewallPresent.Load()
+	checked = s.firewallChecked.Load()
+	if v, ok := s.firewallDetail.Load().(string); ok {
+		detail = v
+	}
+	return present, checked, detail
 }
 
 // statsLoop periodically reports UDP ingress counters so an operator can tell a
@@ -377,7 +491,16 @@ func (s *Server) handleConn(ctx context.Context, qConn *quic.Conn) {
 			}
 			if fk, ok := transport.ExtractFlowKey(payload); ok {
 				rev := reverseFlowKey(fk)
-				s.recordReverseFlow(rev, ac)
+				// A bulk download flow is spread over several QUIC connections
+				// on the uplink side. Pinning its downlink to the single
+				// connection that happened to send the first packet would put
+				// the whole response back on one relay, so only small flows
+				// (handshakes, ACK/DNS round trips) get a sticky downlink pin.
+				if len(payload) <= sprayPriorityBytes {
+					s.recordReverseFlow(rev, ac)
+				} else {
+					s.clearReverseFlow(rev)
+				}
 			}
 			if _, wErr := s.tunDev.WritePacket(payload); wErr == nil {
 				s.store.AddTraffic(ac.clientID, uint64(len(payload)), 0)
@@ -497,10 +620,13 @@ func (s *Server) recordReverseFlow(rev transport.FlowKey, ac *activeConn) {
 func (s *Server) selectConnForDownlink(dstIP4 [4]byte, pkt []byte) *activeConn {
 	fk, hasFlow := transport.ExtractFlowKey(pkt)
 
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
-	if hasFlow {
+	// Small packets keep the sticky reverse-flow pin (so a handshake or DNS
+	// query and its answer never take different relay paths); bulk downlink is
+	// spread round-robin over every live connection of the client.
+	if hasFlow && len(pkt) <= sprayPriorityBytes {
 		if entry, ok := s.reverseFlows[fk]; ok && entry.conn != nil && !entry.conn.closed.Load() {
 			return entry.conn
 		}
@@ -509,12 +635,24 @@ func (s *Server) selectConnForDownlink(dstIP4 [4]byte, pkt []byte) *activeConn {
 	if slot == nil {
 		return nil
 	}
-	for i := len(slot.conns) - 1; i >= 0; i-- {
-		if !slot.conns[i].closed.Load() {
-			return slot.conns[i]
+	if n := len(slot.conns); n > 0 {
+		start := slot.downlinkIdx % n
+		for i := 0; i < n; i++ {
+			idx := (start + i) % n
+			if !slot.conns[idx].closed.Load() {
+				slot.downlinkIdx = (idx + 1) % n
+				return slot.conns[idx]
+			}
 		}
 	}
 	return nil
+}
+
+// clearReverseFlow drops a sticky downlink pin, e.g. when its flow turns bulk.
+func (s *Server) clearReverseFlow(rev transport.FlowKey) {
+	s.mu.Lock()
+	delete(s.reverseFlows, rev)
+	s.mu.Unlock()
 }
 
 func shouldLogRateLimited(lastUnixSec *atomic.Int64) bool {

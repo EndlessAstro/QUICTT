@@ -1,4 +1,4 @@
-# QUICTT Implementation Plan (Roadmap)
+﻿# QUICTT Implementation Plan (Roadmap)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` (recommended) or `superpowers:executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Also read `AGENTS.md` and `docs/STATUS.md` before starting any phase.
 
@@ -242,7 +242,7 @@
 **Files:** `android/.../vk/VkLoginDialog.kt`, `vk/VkTokenStore.kt`, `vk/VkSpecCodec.kt`, modify `TurnProviderImpl.kt`, `SettingsTab.kt`, `AppRepository.kt`
 
 - [x] **Step 1:** WebView-логин VK OAuth (`response_type=token`), разбор `access_token` из redirect, хранение в `EncryptedSharedPreferences`; ручной ввод токена как fallback.
-- [x] **Step 2:** Поле «Ссылки/хеши звонков VK» + переключатель `хеш` / `токен`; `TurnProviderImpl` возвращает JSON `{"vk_call_links":[...]}` / `{"vk_call_link":...}` или `{"vk_access_token":...}`.
+- [x] **Step 2:** Поле «Ссылки/хеши звонков VK» + переключатель `хеш` / `токен`; `TurnProviderImpl` возвращает JSON `{"vk_access_token":...}` (hash-вариант удалён в `v0.3.9`, см. Task 6.9).
 - [x] **Step 3:** Кнопка «Проверить TURN» с человекочитаемым результатом (кол-во адресов, TTL, без секретов).
 
 ### Task 6.4: Усиленная SRTP-маскировка
@@ -275,6 +275,24 @@
 - [x] **Step 5:** В карточку VK добавлена кнопка «Сохранить VK-настройки»; логин VK вынесен в отдельную `VkLoginActivity` (полноэкранный WebView) вместо Compose-диалога.
 - [x] **Step 6:** Тесты `core/turnvk` (кэш по группам, отсутствие утечек, join-хеш) и Android (`VkSpecCodec`, `ProfileUriParser`).
 
+### Task 6.9: Отказ от анонимных звонков VK + watchdog файрвола
+**Files:** `core/turnvk/turnvk.go`, `core/turnvk/teams.go`, `core/protocol/uri.go`, `core/mobile/bridge.go`, `server/api/router.go`, `server/firewall/*`, `server/daemon/server.go`, `cmd/quictt-server/main.go`, `scripts/entware/*`, Android `vk/*` + `SettingsTab.kt`, `webui/src/components/{QrModal,ClientsTab}.svelte`
+
+- [x] **Step 1:** VK отвечает `error 960` на анонимные звонки — удалить из `core/turnvk` `CallLink`, `CallLinks`, `NormalizeCallLink`, hash-ветку и cooldown; добавить `ErrAnonymousCallsRemoved` и `ExtractJoinHash` (только диагностика).
+- [x] **Step 2:** `protocol.ValidateVKLink` принимает только маркер `vkteams`; `MaxVKLinks = 1`; CLI `-vk-link` — только `vkteams`; `POST /api/vk/teams/call` больше не отдаёт хеш.
+- [x] **Step 3:** Android `VkSpecCodec` — только токен, `teamsJson()` возвращает `"{}"`; удалить чип «Ссылка / хеш звонка» из «Настроек»; Web UI — кнопка «Включить VK Teams (авто)».
+- [x] **Step 4:** `server/firewall`: `RulePresent`, `EnsurePort`, приоритет `/opt/sbin/iptables`; watchdog в `server/daemon` каждые 10 с; состояние в `/api/status`; флаг `-no-firewall`.
+- [x] **Step 5:** `S99quictt stop` ждёт завершения по pid вместо `killall`; `install.sh` гасит осиротевший процесс; `diagnose.sh` показывает backend и состояние watchdog.
+
+### Task 6.10: Скорость фазы 1 (spray + буферы + MTU 1360)
+**Files:** `core/transport/pool.go` (+ тесты), `core/transport/net_protect.go`, `core/transport/turn_provider.go`, `core/transport/quic_conn.go`, `core/engine.go`, `core/mobile/bridge.go`, `core/protocol/uri.go`, `server/daemon/server.go`, Android `data/Models.kt`, `policy/ProfileUriParser.kt`
+
+- [x] **Step 1:** Spray-диспетчер в `Pool`: пакеты > 128 Б и потоки после 64 пакетов раздаются round-robin по здоровым релеям; мелкие пакеты и handshake остаются на лучшем релее; failover на degraded/dead сохранён.
+- [x] **Step 2:** Серверный даунлинк: sticky `reverseFlows` только для пакетов ≤ 128 Б, остальное — round-robin по `clientSlot.conns` (`downlinkIdx`).
+- [x] **Step 3:** Сокетные буферы 4 МБ (`SetReadBuffer`/`SetWriteBuffer`, `TunePacketBuffers`) на сервере, TURN-сокете и direct-сокете.
+- [x] **Step 4:** MTU по умолчанию 1360, `InitialPacketSize` 1400, 9 потоков по умолчанию (Go + Android).
+- [x] **Step 5:** Android TUN-loop развязан: очередь 512 пакетов между чтением TUN и `SendUplink`.
+- [ ] **Step 6 (фаза 2, при необходимости):** QUIC-стримы вместо датаграмм или raw SRTP без внешнего congestion control, если замер покажет 3–5 Мбит/с на поток.
 ### Task 6.6: Тесты, документация, релиз
 - [x] `go test -race ./...`, `go vet ./...`, сборка WebUI и Android — зелёные в GitHub Actions (на коммите `b24361f`); локально пройдены `gofmt`, `go build/vet/test`, WebUI-сборка и кросс-сборки `arm64`/`armv7`/`mipsel`/`amd64`.
 - [x] Обновить `docs/TURN_PROVIDERS.md`, `README.md`, `CHANGELOG.md`; релиз [`v0.3.0`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.0) опубликован (APK, IPK, бинарники, `SHA256SUMS.txt`).

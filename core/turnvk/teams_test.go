@@ -2,7 +2,6 @@ package turnvk
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -81,16 +80,23 @@ func newTeamsProvider(t *testing.T, f *teamsFixture) *Provider {
 	return p
 }
 
-func TestTeamsMarkerSelectsTeamsMode(t *testing.T) {
-	p, err := New(Config{CallLink: VKTeamsMarker})
+func TestTeamsIsDefaultWithoutToken(t *testing.T) {
+	p, err := New(Config{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	if !p.teams {
-		t.Fatal("VKTeamsMarker must enable the teams flow")
+		t.Fatal("Teams must be the default flow when no access token is set")
 	}
-	if len(p.hashes) != 0 {
-		t.Fatalf("teams mode must not collect call hashes: %v", p.hashes)
+}
+
+func TestTokenModeOverridesTeams(t *testing.T) {
+	p, err := New(Config{AccessToken: "user-token"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if p.teams {
+		t.Fatal("token mode must not run the teams flow")
 	}
 }
 
@@ -158,46 +164,6 @@ func TestTeamsErrorDoesNotLeakSecrets(t *testing.T) {
 	}
 }
 
-func TestHashModeFallsBackToTeamsWhenAnonymousDisabled(t *testing.T) {
-	f := &teamsFixture{}
-	p, err := New(Config{
-		CallLink: "abc123def",
-		Now:      func() time.Time { return time.Unix(1700000000, 0) },
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	p.teamsPost = f.post
-	p.markAnonymousDisabled()
-
-	creds, err := p.GetCredentialsForStream(t.Context(), 1)
-	if err != nil {
-		t.Fatalf("fallback: %v", err)
-	}
-	if creds.Username == "" || len(creds.URLs) == 0 {
-		t.Fatalf("empty credentials: %+v", creds)
-	}
-	if f.calls != 1 {
-		t.Fatalf("expected one VK Teams call, got %d", f.calls)
-	}
-	if len(f.paths) == 0 || !strings.Contains(f.paths[0], "/rapi/auth/guest") {
-		t.Fatalf("hash flow was not skipped: %v", f.paths)
-	}
-}
-
-func TestAnonymousDisabledDetection(t *testing.T) {
-	if !isAnonymousCallsDisabled(&APIError{Method: "/method/messages.getCallPreview", Code: 960, Message: "Call requires auth: anonymous calls are disabled"}) {
-		t.Fatal("typed error 960 was not detected")
-	}
-	wrapped := fmt.Errorf("turnvk: VK-ссылка #1: %w", &APIError{Method: "x", Code: 960})
-	if !isAnonymousCallsDisabled(wrapped) {
-		t.Fatal("wrapped error 960 was not detected")
-	}
-	if isAnonymousCallsDisabled(errors.New("some other failure")) {
-		t.Fatal("unrelated error must not trigger the fallback")
-	}
-}
-
 func TestMintTeamsCallReturnsJoinHash(t *testing.T) {
 	f := &teamsFixture{}
 	creds, join, err := mintTeams(
@@ -216,7 +182,7 @@ func TestMintTeamsCallReturnsJoinHash(t *testing.T) {
 	if creds.Username == "" || creds.Password == "" {
 		t.Fatalf("empty credentials: %+v", creds)
 	}
-	if _, err := NormalizeCallLink(join); err != nil {
+	if _, err := ExtractJoinHash(join); err != nil {
 		t.Fatalf("join hash is not a valid call link: %v", err)
 	}
 }

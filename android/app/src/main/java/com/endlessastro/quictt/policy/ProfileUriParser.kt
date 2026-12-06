@@ -1,4 +1,4 @@
-package com.endlessastro.quictt.policy
+﻿package com.endlessastro.quictt.policy
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -16,9 +16,9 @@ data class QuicttProfile(
     @SerialName("obfs_key") val obfsKey: String,
     @SerialName("cert_pin") val certPin: String,
     val mode: String = "direct",
-    val mtu: Int = 1280,
+    val mtu: Int = 1360,
     val dns: List<String> = listOf("10.77.0.1"),
-    @SerialName("turn_streams") val turnStreams: Int = 6,
+    @SerialName("turn_streams") val turnStreams: Int = 9,
     /** Optional VK Calls join links/hashes pre-provisioned by the server (hash mode only). */
     val vk: String = ""
 )
@@ -27,9 +27,7 @@ data class QuicttProfile(
  * Pure Kotlin parser/encoder for quictt:// base64url profile links.
  */
 object ProfileUriParser {
-    private val vkHashPattern = Regex("^[A-Za-z0-9_-]{3,128}$")
-    private val vkSeparator = Regex("[\\r\\n,;]+")
-    private const val MAX_VK_LINKS = 16
+    private const val VK_TEAMS_MARKER = "vkteams"
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -73,29 +71,11 @@ object ProfileUriParser {
     private fun validateVk(raw: String) {
         val value = raw.trim()
         if (value.isEmpty()) return
-        val links = value.split(vkSeparator)
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-        require(links.isNotEmpty()) { "vk must contain a call link/hash" }
-        require(links.size <= MAX_VK_LINKS) { "too many vk links (max $MAX_VK_LINKS)" }
-        links.forEach { link ->
-            val lower = link.lowercase()
-            require(!lower.contains("access_token") && !lower.contains("token=")) {
-                "vk must be a call link/hash, not an access token"
-            }
-            if (lower.contains("http://") || lower.contains("https://")) {
-                val marker = "/call/join/"
-                val idx = lower.indexOf(marker)
-                require(idx >= 0) { "vk link must contain /call/join/<hash>" }
-                var hash = link.substring(idx + marker.length)
-                val cut = hash.indexOfFirst { it == '?' || it == '#' }
-                if (cut >= 0) hash = hash.substring(0, cut)
-                hash = hash.trim('/')
-                require(vkHashPattern.matches(hash)) { "vk link must contain a valid call hash" }
-            } else {
-                require(vkHashPattern.matches(link)) { "Invalid vk call hash" }
-            }
+        // VK disabled anonymous call joins ("error 960"), so a profile may only
+        // carry the VK Teams marker. Anything else is rejected here, at parse
+        // time, instead of failing later at connect time.
+        require(value.equals(VK_TEAMS_MARKER, ignoreCase = true)) {
+            "VK отключил анонимные звонки по ссылкам: профиль должен содержать \"$VK_TEAMS_MARKER\""
         }
     }
 

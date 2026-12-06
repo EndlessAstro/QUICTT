@@ -2,9 +2,9 @@ package turnvk
 
 // VK Teams (VK WorkSpace) guest flow: register an anonymous guest, create our
 // own call in OK Calls and read TURN credentials from the response. It needs no
-// VK account, no access token and no call link, so it works even when VK closes
-// anonymous joins to user-created calls. Tokens, aimsid and passwords never
-// appear in errors or logs.
+// VK account, no access token and no call link, so it works even though VK
+// disabled anonymous joins to user-created calls. Tokens, aimsid and passwords
+// never appear in errors or logs.
 //
 // Chain:
 //
@@ -34,9 +34,9 @@ import (
 )
 
 const (
-	// VKTeamsMarker is the pseudo call hash that selects the anonymous VK Teams
-	// flow. It fits the regular call-hash grammar, so it can travel inside
-	// quictt:// profiles, QR codes and the Web UI without a schema change.
+	// VKTeamsMarker is the profile marker that selects the anonymous VK Teams
+	// flow. It travels inside quictt:// profiles, QR codes and the Web UI so a
+	// shareable profile never has to carry a call link or a token.
 	VKTeamsMarker = "vkteams"
 
 	defaultTeamsBase   = "https://u.myteam.vmailru.net/api/v149"
@@ -137,21 +137,6 @@ func MintTeamsCall(ctx context.Context, opts TeamsOptions) (TeamsCall, error) {
 		return TeamsCall{}, err
 	}
 	return TeamsCall{JoinLink: joinLink, Credentials: creds, ExpiresAt: creds.ExpiresAt}, nil
-}
-
-func isTeamsConfig(cfg Config) bool {
-	if cfg.Teams {
-		return true
-	}
-	if strings.EqualFold(strings.TrimSpace(cfg.CallLink), VKTeamsMarker) {
-		return true
-	}
-	for _, link := range cfg.CallLinks {
-		if strings.EqualFold(strings.TrimSpace(link), VKTeamsMarker) {
-			return true
-		}
-	}
-	return false
 }
 
 // teamsFlow returns cached credentials per guest group, minting a new guest and
