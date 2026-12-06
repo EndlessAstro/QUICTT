@@ -66,7 +66,7 @@
 
 ## CI и релиз
 
-- GitHub Actions на `v0.3.7`: **Release** (Verify Go Test Suite + Build Entware + Build Android APK), **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests**, **Build Entware packages**, **Build Android Client** — ожидают прогона после пуша тега.
-- Релиз [`v0.3.7`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.7): подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh` (устанавливает `quictt-diagnose`), `SHA256SUMS.txt`.
-- Осталось: боевая проверка на устройстве пользователя. Новый лог покажет `TURN preflight OK` или точную причину; при `received=0` на сервере — открыть UDP-порт в панели облачного провайдера.
-- Осталось: боевая проверка на устройстве пользователя. Если `[DIAG]` показывает `received=0` — запустить `quictt-diagnose 56000` и открыть UDP-порт в панели облачного провайдера; если `received` растёт, а `dropped` тоже — сверить профиль/obfs-ключ.
+- GitHub Actions на `v0.3.7`: **Release** (Verify Go Test Suite + Build Entware + Build Android APK), **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests**, **Build Entware packages**, **Build Android Client** — все зелёные; Kotlin unit-тесты и APK собраны.
+- Релиз [`v0.3.7`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.7) опубликован: подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh` (устанавливает `quictt-diagnose`), `SHA256SUMS.txt`.
+- Добавлен [`docs/TROUBLESHOOTING.md`](TROUBLESHOOTING.md) — дерево диагностики «сервер не отвечает» (preflight → файрвол хоста → security group → CGNAT → `tcpdump`).
+- Осталось: боевая проверка на устройстве пользователя. Новый лог покажет `TURN preflight OK` или точную причину; при `received=0` на сервере — открыть UDP-порт в панели облачного провайдера; если `received` растёт, а `dropped` тоже — сверить профиль/obfs-ключ.
