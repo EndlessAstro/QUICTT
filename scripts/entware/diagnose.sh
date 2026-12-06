@@ -12,8 +12,12 @@ say() { printf '\n== %s ==\n' "$1"; }
 say "UDP listener on port $PORT"
 if command -v ss >/dev/null 2>&1; then
     ss -lunp 2>/dev/null | grep -E "[:.]${PORT}[[:space:]]" || echo "  not listening on udp/$PORT"
+elif command -v netstat >/dev/null 2>&1; then
+    netstat -lunp 2>/dev/null | grep -E "[:.]${PORT}[[:space:]]" \
+        || netstat -lun 2>/dev/null | grep -E "[:.]${PORT}[[:space:]]" \
+        || echo "  not listening on udp/$PORT (or netstat missing)"
 else
-    netstat -lunp 2>/dev/null | grep -E "[:.]${PORT}[[:space:]]" || echo "  not listening on udp/$PORT (or netstat missing)"
+    echo "  neither ss nor netstat is installed"
 fi
 
 say "iptables INPUT rules mentioning udp/$PORT"

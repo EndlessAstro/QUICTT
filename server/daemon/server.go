@@ -150,6 +150,11 @@ func (s *Server) Start(ctx context.Context) error {
 	s.tr = tr
 	s.ln = ln
 	s.listenAddr = rawConn.LocalAddr().(*net.UDPAddr)
+	if ip := s.listenAddr.IP; ip != nil && !ip.IsUnspecified() {
+		if ip.IsLoopback() || ip.IsPrivate() {
+			log.Printf("[QUICTT] WARNING: listening on %s — external clients cannot reach a loopback/private address; use 0.0.0.0:%d", s.listenAddr, s.listenAddr.Port)
+		}
+	}
 
 	s.wg.Add(3)
 	go func() {
