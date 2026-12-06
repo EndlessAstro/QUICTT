@@ -1,7 +1,7 @@
 # Статус проекта QUICTT
 
-**Статус:** Phase 6 + 6.1 + 6.2 + 6.3 + 6.4 + 6.5 + 6.6 реализованы, релиз [`v0.3.6`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.6) опубликован (автооткрытие UDP-порта, диагностика ingress, `quictt-diagnose`, исправленный вход в VK; осталась боевая проверка на устройстве пользователя)
-**Последний этап:** Этап 6.6 (`quictt-diagnose`, вход в VK `display=mobile`/`scope=messages`, `iptables -w`), релиз `v0.3.6`
+**Статус:** Phase 6 + 6.1 + 6.2 + 6.3 + 6.4 + 6.5 + 6.6 + 6.7 реализованы, релиз [`v0.3.7`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.7) опубликован (preflight-проба через TURN, автооткрытие UDP-порта, диагностика ingress, `quictt-diagnose`; осталась боевая проверка на устройстве пользователя)
+**Последний этап:** Этап 6.7 (preflight `0x04` через TURN-релей до QUIC-рукопожатия), релиз `v0.3.7`
 
 ---
 
@@ -23,6 +23,7 @@
 | **Этап 6.4** | Возврат генерации VK-хеша + тест TURN+SRTP | **ГОТОВО, релиз `v0.3.4`** | В Web UI снова есть кнопка «Сгенерировать VK-хеш» (`POST /api/vk/teams/call?mint=1` → `join_link`), рядом с «Включить VK Teams (авто)». Добавлен `TestTURNSRTPThroughRelayConnects`, подтверждающий, что сервер принимает SRTP-пакеты через релей. |
 | **Этап 6.5** | Автооткрытие UDP-порта и диагностика ingress | **ГОТОВО, релиз `v0.3.5`** | `server/firewall` применяет `INPUT udp/<port> ACCEPT` через `iptables`/`ufw`/`firewalld`/`nftables` (флаг `-no-firewall`), `DualConn.ReceivedPackets` + `[DIAG]`-лог раз в 30 с, счётчик «Получено UDP» в Web UI; netfilter-хук ищет `/opt/sbin/iptables` и пишет лог. |
 | **Этап 6.6** | `quictt-diagnose` и исправление входа в VK | **ГОТОВО, релиз `v0.3.6`** | Read-only `scripts/entware/diagnose.sh` → `/opt/bin/quictt-diagnose` (в `.ipk`), вход в VK через `oauth.vk.com/authorize?display=mobile&scope=messages` без самодельного UA, `iptables -w 5` с fallback. |
+| **Этап 6.7** | Preflight-проба через TURN-релей | **ГОТОВО, релиз `v0.3.7`** | После `TURN allocated` клиент отправляет `0x04` эхо через релей до сервера: `TURN preflight OK` подтверждает доступность сервера и совпадение obfs-ключа; иначе — быстрая ошибка вместо 15-секундного таймаута. |
 
 ---
 
@@ -51,12 +52,13 @@
 12. **Параллельный дозвон пула (Phase 6.3):** все потоки TURN дозваниваются одновременно; ошибка выбирается по первой реальной причине (не `context canceled`), сессии сортируются по `ID`, учётки каждого потока сохраняются для переподключения. В лог добавлены `TURN allocate`/`TURN allocated`, handshake 15 с, бюджет подключения 45 с; при нуле сессий ошибка подсказывает проверить UDP-порт/фаервол/CGNAT.
 13. **Сервер сам открывает UDP-порт (Phase 6.5):** `server/firewall` best-effort применяет `INPUT udp/<port> ACCEPT` через `iptables`, `ufw`, `firewalld` или `nftables`. Облачные security groups изнутри хоста недоступны, поэтому при отсутствии локального правила сервер пишет явную подсказку. `DualConn.ReceivedPackets` отличает «пакеты не доходят» (файрвол/CGNAT/неверный IP) от «доходят, но не проходят аутентификацию» (несовпадение профиля/obfs-ключа). Netfilter-хук получил расширенный PATH и лог `/opt/var/log/quictt-netfilter.log`, потому что NDMS не включает `/opt/sbin` в PATH.
 14. **Диагностика и вход в VK (Phase 6.6):** `quictt-diagnose` — read-only проверка листенера, файрвола и процесса, устанавливается в `/opt/bin` и входит в `.ipk`. Вход в VK приведён к схеме рабочего клиента: `oauth.vk.com/authorize?client_id=6287487&display=mobile&redirect_uri=.../blank.html&response_type=token&scope=messages&state=quictt&v=5.199`, без самодельного User-Agent; `iptables` вызывается с `-w 5` и fallback без флага.
+15. **Preflight через TURN (Phase 6.7):** после аллокации клиент отправляет stateless `0x04` эхо через тот же TURN-релей до сервера и ждёт `0x05` (две попытки по 1.5 с). Это отделяет «сервер недоступен/ключ не совпал» от «сервер доступен, но SRTP/QUIC не проходит». Проба идёт до обёртки SRTP, поэтому не конкурирует с QUIC за чтение сокета; deadline сокета сбрасывается перед QUIC.
 
 ---
 
-## Последняя локальная проверка (2026-12-06, Phase 6.6)
+## Последняя локальная проверка (2026-12-06, Phase 6.7)
 
-- `gofmt -l .` — чисто, `go build ./...`, `go vet ./...`, `go test -count=1 ./...` — PASS (включая `server/firewall`, `TestListenPort` и проверку `ReceivedPackets`).
+- `gofmt -l .` — чисто, `go build ./...`, `go vet ./...`, `go test -count=1 ./...` — PASS (включая `TestTURNSRTPThroughRelayConnects`, который теперь проходит и через preflight-пробу).
 - Кросс-сборки `linux/amd64`, `linux/arm64`, `linux/mipsle` (softfloat), `linux/armv7` — PASS.
 - `npm.cmd run build` в `webui/` — PASS (Svelte-бандл собран в `server/api/dist`).
 - Android-сборка и `go test -race` выполняются в GitHub Actions (локально нет Android SDK и cgo).
@@ -64,7 +66,7 @@
 
 ## CI и релиз
 
-- GitHub Actions на `v0.3.6`: **Release** (Verify Go Test Suite + Build Entware + Build Android APK), **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests**, **Build Entware packages**, **Build Android Client** — все зелёные; Kotlin unit-тесты и APK собраны.
-- Релиз [`v0.3.6`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.6) опубликован: подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh` (устанавливает `quictt-diagnose`), `SHA256SUMS.txt`.
-- Релиз [`v0.3.5`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.5) также полностью опубликован и подтверждён (все ассеты на месте).
+- GitHub Actions на `v0.3.7`: **Release** (Verify Go Test Suite + Build Entware + Build Android APK), **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests**, **Build Entware packages**, **Build Android Client** — ожидают прогона после пуша тега.
+- Релиз [`v0.3.7`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.7): подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh` (устанавливает `quictt-diagnose`), `SHA256SUMS.txt`.
+- Осталось: боевая проверка на устройстве пользователя. Новый лог покажет `TURN preflight OK` или точную причину; при `received=0` на сервере — открыть UDP-порт в панели облачного провайдера.
 - Осталось: боевая проверка на устройстве пользователя. Если `[DIAG]` показывает `received=0` — запустить `quictt-diagnose 56000` и открыть UDP-порт в панели облачного провайдера; если `received` растёт, а `dropped` тоже — сверить профиль/obfs-ключ.

@@ -275,7 +275,7 @@ func (e *ClientEngine) connectActiveTransport(ctx context.Context) error {
 
 	if len(newSessions) == 0 {
 		if lastErr != nil {
-			if active == transport.ModeTurn {
+			if active == transport.ModeTurn && !strings.Contains(lastErr.Error(), "0x04") {
 				return fmt.Errorf("%w (TURN-релей не достучался до сервера: проверьте, что quictt-server запущен и UDP-порт %d доступен из интернета — фаервол, проброс порта или CGNAT)", lastErr, e.cfg.Profile.Port)
 			}
 			return lastErr
@@ -326,6 +326,28 @@ func (e *ClientEngine) srtpMode() obfs.SRTPMode {
 	return obfs.SRTPModeUnified
 }
 
+// preflightProbe verifies that a packet connection can reach the server and
+// that the profile's obfs key matches, using the stateless 0x04/0x05 echo.
+//
+// It runs twice with a short per-attempt timeout: one lost datagram must not
+// fail an otherwise healthy stream, but two misses mean the path is really
+// unusable (firewall, wrong public IP, CGNAT or a mismatched profile).
+func (e *ClientEngine) preflightProbe(ctx context.Context, conn net.PacketConn, remoteAddr *net.UDPAddr) error {
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		probeCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		_, err := obfs.ProbeDirectPath(probeCtx, conn, remoteAddr, e.obfsKey)
+		cancel()
+		// ProbeDirectPath sets a socket deadline; clear it before QUIC takes over.
+		_ = conn.SetDeadline(time.Time{})
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+	}
+	return lastErr
+}
+
 func (e *ClientEngine) dialOneStream(
 	ctx context.Context,
 	streamID int,
@@ -354,6 +376,11 @@ func (e *ClientEngine) dialOneStream(
 			return nil, dialErr
 		}
 		e.logf("[STREAM #%d] TURN allocated: local=%s server=%s", streamID, relay.LocalAddr(), remoteAddr)
+		if probeErr := e.preflightProbe(ctx, relay, remoteAddr); probeErr != nil {
+			_ = relayCloser.Close()
+			return nil, fmt.Errorf("сервер не ответил на 0x04 эхо через TURN-релей (%v): проверьте, что quictt-server запущен, UDP-порт %d доступен из интернета и профиль создан этим сервером (obfs-ключ)", probeErr, remoteAddr.Port)
+		}
+		e.logf("[STREAM #%d] TURN preflight OK: server reachable, obfs key matches", streamID)
 		ssrc := randomUint32()
 		mode := e.srtpMode()
 		srtpConn, wrapErr := obfs.WrapSRTPPacketConn(relay, ssrc, mode, e.obfsKey)
