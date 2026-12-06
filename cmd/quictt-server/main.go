@@ -212,6 +212,11 @@ func main() {
 		_ = tunDev.Close()
 		log.Fatalf("[SERVER] %v", err)
 	}
+	if !*memoryTUN && !*noFirewall {
+		applyWebFirewall(cfg.WebUIAddr, srv)
+	} else if *noFirewall {
+		srv.DisableFirewallWatch()
+	}
 
 	var webSrv *api.Server
 	if !disableWebUI {
@@ -305,6 +310,38 @@ func applyFirewall(listenAddr string, srv *daemon.Server) {
 	log.Printf("[FIREWALL] udp/%d rule check: present=%v checked=%v (%s)", port, state.Present, state.Checked, state.Detail)
 	if srv != nil {
 		srv.StartFirewallWatch(port)
+	}
+}
+
+// applyWebFirewall opens the Web UI TCP port and starts its watchdog.
+//
+// The panel lives on 0.0.0.0:2223 by default. NDMS and awg-manager rebuild the
+// INPUT chain on reload and drop every foreign rule, TCP included, so the UI
+// can silently become unreachable while the daemon keeps serving on
+// 127.0.0.1. The watchdog restores the rule within one interval.
+func applyWebFirewall(webUIAddr string, srv *daemon.Server) {
+	port := listenPort(webUIAddr)
+	if port <= 0 {
+		log.Printf("[FIREWALL] could not parse Web UI port from %q; open tcp/%d manually", webUIAddr, port)
+		return
+	}
+	results, state := firewall.EnsureTCPPort(port)
+	for _, r := range results {
+		switch {
+		case r.Applied:
+			log.Printf("[FIREWALL] %s", r.Detail)
+		case r.Detail == "not installed", r.Detail == "inactive", r.Detail == "not running":
+			// Expected on hosts that do not use this backend.
+		default:
+			log.Printf("[FIREWALL] %s: %s", r.Backend, r.Detail)
+		}
+	}
+	if !firewall.AnyApplied(results) {
+		log.Printf("[FIREWALL] no local rule was applied for tcp/%d. If the Web UI is unreachable from the LAN, open TCP %d in the router's own panel or your cloud provider's firewall", port, port)
+	}
+	log.Printf("[FIREWALL] tcp/%d (Web UI) rule check: present=%v checked=%v (%s)", port, state.Present, state.Checked, state.Detail)
+	if srv != nil {
+		srv.StartWebFirewallWatch(port)
 	}
 }
 

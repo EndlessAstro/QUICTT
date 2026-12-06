@@ -99,6 +99,13 @@ type Server struct {
 	firewallPresent atomic.Bool
 	firewallChecked atomic.Bool
 	firewallDetail  atomic.Value // string
+
+	// The Web UI port gets its own watchdog: NDMS drops the TCP accept rule the
+	// same way it drops the UDP one, and the panel silently becomes unreachable.
+	webFirewallPort    int
+	webFirewallPresent atomic.Bool
+	webFirewallChecked atomic.Bool
+	webFirewallDetail  atomic.Value // string
 }
 
 // NewServer constructs a Server bound to store and tunDev. Call Start(ctx) to listen.
@@ -304,6 +311,77 @@ func (s *Server) FirewallRuleState() (present, checked bool, detail string) {
 	present = s.firewallPresent.Load()
 	checked = s.firewallChecked.Load()
 	if v, ok := s.firewallDetail.Load().(string); ok {
+		detail = v
+	}
+	return present, checked, detail
+}
+
+// StartWebFirewallWatch keeps the inbound TCP accept rule for the Web UI port
+// in place. It shares the UDP watchdog interval and stops together with it.
+func (s *Server) StartWebFirewallWatch(port int) {
+	if port <= 0 || port > 65535 {
+		return
+	}
+	s.firewallMu.Lock()
+	if s.webFirewallPort == port {
+		s.firewallMu.Unlock()
+		return
+	}
+	s.webFirewallPort = port
+	s.firewallMu.Unlock()
+
+	s.refreshWebFirewallState(port)
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.webFirewallWatchLoop(port)
+	}()
+}
+
+func (s *Server) webFirewallWatchLoop(port int) {
+	ticker := time.NewTicker(firewallWatchInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		s.firewallMu.Lock()
+		on := s.webFirewallPort == port
+		s.firewallMu.Unlock()
+		if !on {
+			return
+		}
+		if s.refreshWebFirewallState(port) {
+			log.Printf("[FIREWALL] tcp/%d accept rule (Web UI) disappeared (chain rebuilt?); restored it", port)
+		}
+	}
+}
+
+// refreshWebFirewallState updates the cached Web UI rule state and re-applies
+// the rule when it is confirmed missing. It reports whether a restore happened.
+func (s *Server) refreshWebFirewallState(port int) bool {
+	state := firewall.RulePresentTCP(port)
+	restored := false
+	if state.Checked && !state.Present {
+		_, state = firewall.EnsureTCPPort(port)
+		restored = state.Present
+		if !restored {
+			log.Printf("[FIREWALL] tcp/%d rule (Web UI) is missing and could not be restored: %s", port, state.Detail)
+		}
+	}
+	s.webFirewallPresent.Store(state.Present)
+	s.webFirewallChecked.Store(state.Checked)
+	s.webFirewallDetail.Store(state.Detail)
+	return restored
+}
+
+// WebFirewallRuleState exposes the last known Web UI TCP rule state.
+func (s *Server) WebFirewallRuleState() (present, checked bool, detail string) {
+	present = s.webFirewallPresent.Load()
+	checked = s.webFirewallChecked.Load()
+	if v, ok := s.webFirewallDetail.Load().(string); ok {
 		detail = v
 	}
 	return present, checked, detail

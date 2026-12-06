@@ -116,6 +116,8 @@ func (s *Store) applyDefaults() error {
 	}
 	if s.cfg.WebUIAddr == "" {
 		s.cfg.WebUIAddr = DefaultWebUIAddr
+	} else {
+		s.cfg.WebUIAddr = normalizeWebUIAddr(strings.TrimSpace(s.cfg.WebUIAddr))
 	}
 	if s.cfg.SubnetCIDR == "" {
 		s.cfg.SubnetCIDR = DefaultSubnetCIDR
@@ -317,12 +319,39 @@ func (s *Store) UpdateNetworkSettings(publicHost, tag string, mtu int, dns []str
 		s.cfg.ListenAddr = strings.TrimSpace(listenAddr)
 	}
 	if strings.TrimSpace(webUIAddr) != "" {
-		if _, _, err := net.SplitHostPort(strings.TrimSpace(webUIAddr)); err != nil {
+		addr := strings.TrimSpace(webUIAddr)
+		if _, _, err := net.SplitHostPort(addr); err != nil {
 			return fmt.Errorf("config: invalid web_ui_addr %q: %w", webUIAddr, err)
 		}
-		s.cfg.WebUIAddr = strings.TrimSpace(webUIAddr)
+		s.cfg.WebUIAddr = normalizeWebUIAddr(addr)
 	}
 	return s.saveLocked()
+}
+
+// normalizeWebUIAddr makes a wildcard Web UI bind reachable from the LAN.
+//
+// "0.0.0.0:2223" and ":2223" listen on every interface, so they are left
+// alone. A concrete address without a port (for example "192.168.1.1", which
+// an older panel accepted) would otherwise mean "this port number on every
+// interface" after SplitHostPort, so the default port is appended explicitly.
+func normalizeWebUIAddr(addr string) string {
+	addr = strings.TrimSpace(addr)
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		_, defPort, _ := net.SplitHostPort(DefaultWebUIAddr)
+		if ip := net.ParseIP(addr); ip != nil {
+			return net.JoinHostPort(addr, defPort)
+		}
+		if !strings.Contains(addr, ":") && addr != "" {
+			return net.JoinHostPort(addr, defPort)
+		}
+		return addr
+	}
+	if port == "" || port == "0" {
+		_, defPort, _ := net.SplitHostPort(DefaultWebUIAddr)
+		return net.JoinHostPort(host, defPort)
+	}
+	return addr
 }
 
 // SetListenAddresses overrides ListenAddr and/or WebUIAddr when non-empty.
@@ -333,7 +362,7 @@ func (s *Store) SetListenAddresses(listenAddr, webUIAddr string) error {
 		s.cfg.ListenAddr = strings.TrimSpace(listenAddr)
 	}
 	if strings.TrimSpace(webUIAddr) != "" {
-		s.cfg.WebUIAddr = strings.TrimSpace(webUIAddr)
+		s.cfg.WebUIAddr = normalizeWebUIAddr(strings.TrimSpace(webUIAddr))
 	}
 	return s.saveLocked()
 }

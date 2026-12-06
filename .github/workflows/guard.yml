@@ -67,4 +67,4 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run shellcheck
-        run: shellcheck -S warning scripts/entware/install.sh scripts/entware/uninstall.sh scripts/entware/S99quictt scripts/entware/netfilter-hook.sh scripts/entware/build-ipk.sh scripts/build-server.sh scripts/build-android-aar.sh
+        run: shellcheck -S warning scripts/entware/install.sh scripts/entware/uninstall.sh scripts/entware/S99quictt scripts/entware/netfilter-hook.sh scripts/entware/netfilter-webui.sh scripts/entware/diagnose.sh scripts/entware/build-ipk.sh scripts/build-server.sh scripts/build-android-aar.sh

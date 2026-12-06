@@ -36,8 +36,34 @@ else
 fi
 
 say "QUICTT daemon watchdog state"
-echo "  The daemon re-checks this rule every 10 s and reports it as"
+echo "  The daemon re-checks the UDP rule every 10 s and reports it as"
 echo "  firewall_rule_present in /api/status (127.0.0.1:2223)."
+
+WEB_PORT=$(sed -n 's/.*"web_ui_addr"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' /opt/etc/quictt/config.json 2>/dev/null | head -n 1)
+WEB_PORT=${WEB_PORT##*:}
+case "$WEB_PORT" in
+    ''|*[!0-9]*) WEB_PORT=2223 ;;
+esac
+
+say "Web UI listener (tcp/$WEB_PORT)"
+if command -v netstat >/dev/null 2>&1; then
+    netstat -ltnp 2>/dev/null | grep -E "[:.]${WEB_PORT}[[:space:]]" || echo "  not listening on tcp/$WEB_PORT"
+elif command -v ss >/dev/null 2>&1; then
+    ss -ltnp 2>/dev/null | grep -E "[:.]${WEB_PORT}[[:space:]]" || echo "  not listening on tcp/$WEB_PORT"
+else
+    echo "  neither netstat nor ss is installed"
+fi
+
+say "iptables INPUT rules for tcp/$WEB_PORT (Web UI)"
+if [ -n "$IPT" ]; then
+    "$IPT" -S INPUT 2>/dev/null | grep -E "dport ${WEB_PORT}([[:space:]]|$)" || echo "  no matching rule (run as root?)"
+else
+    echo "  iptables not installed"
+fi
+echo "  Local check: wget -qO- http://127.0.0.1:$WEB_PORT/api/auth/status"
+echo "  From the LAN: http://<router-lan-ip>:$WEB_PORT — if only 127.0.0.1 works,"
+echo "  re-run the installer (v0.4.1+) or run:"
+echo "    /opt/etc/ndm/netfilter.d/50-quictt-webui.sh iptables"
 
 say "nftables rules mentioning udp/$PORT"
 if command -v nft >/dev/null 2>&1; then

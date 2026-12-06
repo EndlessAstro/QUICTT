@@ -137,6 +137,16 @@ else
 fi
 chmod +x "$HOOK_PATH"
 
+# The Web UI port needs its own hook: the UDP hook never touches TCP, and NDMS
+# drops foreign INPUT rules on every reload.
+WEBHOOK_PATH="/opt/etc/ndm/netfilter.d/50-quictt-webui.sh"
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/netfilter-webui.sh" ]; then
+    cp "$SCRIPT_DIR/netfilter-webui.sh" "$WEBHOOK_PATH"
+else
+    download_file "$RAW_BASE/netfilter-webui.sh" "$WEBHOOK_PATH"
+fi
+chmod +x "$WEBHOOK_PATH"
+
 if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/diagnose.sh" ]; then
     cp "$SCRIPT_DIR/diagnose.sh" "$DIAG_PATH"
 else
@@ -167,6 +177,7 @@ echo "  Config:   $CONF_DIR/config.json"
 echo "  Service:  $INIT_PATH {start|stop|restart|status}"
 echo "  Diagnose: $DIAG_PATH [udp-port]"
 echo "  Iface tag: QUICTT (registered on allocated OpkgTun interface via RCI)"
+echo "  Web UI:   http://<router-lan-ip>:2223 (tcp/2223 opened in the local firewall)"
 if [ -n "$FIRST_URI" ]; then
     echo ""
     printf '%s\n' "$FIRST_URI"

@@ -65,6 +65,27 @@ func EnsurePort(port int) ([]Result, RuleState) {
 	return results, state
 }
 
+// RulePresentTCP checks whether the inbound TCP accept rule for port is in the
+// live firewall. It is used for the Web UI port, which NDMS drops just as
+// eagerly as the tunnel port.
+func RulePresentTCP(port int) RuleState {
+	if port <= 0 || port > 65535 {
+		return RuleState{Detail: "invalid TCP port"}
+	}
+	return rulePresentProto(port, "tcp")
+}
+
+// EnsureTCPPort re-applies the inbound TCP accept rule for port and reports
+// the resulting state.
+func EnsureTCPPort(port int) ([]Result, RuleState) {
+	results := OpenTCP(port)
+	state := RulePresentTCP(port)
+	if state.Checked && !state.Present {
+		state.Detail = "rule missing after apply"
+	}
+	return results, state
+}
+
 // BinPath returns the iptables binary the server uses. Entware routers keep it
 // in /opt/sbin, which is exactly the binary NDMS and awg-manager write to.
 func BinPath() string {

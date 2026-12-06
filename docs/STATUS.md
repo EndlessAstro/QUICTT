@@ -1,7 +1,7 @@
 # Статус проекта QUICTT
 
-**Статус:** Phase 6 + 6.1 + 6.2 + 6.3 + 6.4 + 6.5 + 6.6 + 6.7 + 6.8 + 6.9 + 6.10 реализованы, релиз [`v0.4.0`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.4.0) (удаление анонимных звонков VK, watchdog файрвола, spray-диспетчер пула и скорость фазы 1, прозрачная диагностика TURN, VK Teams по умолчанию для профилей из Web UI)
-**Последний этап:** Этап 6.10 (полировка `v0.4.0`: прозрачные ошибки TURN, VK Teams по умолчанию для `quictt://` из Web UI, чистка BOM), релиз `v0.4.0`
+**Статус:** Phase 6 + 6.1 + 6.2 + 6.3 + 6.4 + 6.5 + 6.6 + 6.7 + 6.8 + 6.9 + 6.10 + 6.11 реализованы, релиз [`v0.4.1`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.4.1) (удаление анонимных звонков VK, watchdog файрвола для UDP и Web UI, spray-диспетчер пула и скорость фазы 1, прозрачная диагностика TURN, VK Teams по умолчанию для профилей из Web UI, доступная из LAN панель)
+**Последний этап:** Этап 6.11 (доступность Web UI из LAN: TCP-правило панели, watchdog, хук NDMS, диагностика), релиз `v0.4.1`
 
 ---
 
@@ -27,6 +27,7 @@
 | **Этап 6.8** | Удаление анонимных звонков VK + watchdog файрвола | **ГОТОВО, релиз `v0.4.0`** | Hash-режим вырезан из `core/turnvk`, `protocol`, CLI, Android и Web UI (`error 960`); поле `vk` принимает только `vkteams`. Сервер каждые 10 с проверяет `INPUT udp/<port> ACCEPT` и восстанавливает правило; `S99quictt stop` без `killall`. |
 | **Этап 6.9** | Скорость фазы 1 | **ГОТОВО, релиз `v0.4.0`** | Spray-диспетчер в `core/transport/pool.go` (крупные пакеты round-robin, мелкие и первые 64 пакета — на лучшем релее), round-robin даунлинка на сервере, сокетные буферы 4 МБ, MTU 1360, 9 потоков, развязанный Android TUN-loop. |
 | **Этап 6.10** | Диагностика и удобство `v0.4.0` | **ГОТОВО, релиз `v0.4.0`** | Ошибки конфигурации TURN помечаются `errTurnProfile` и не притворяются сетевыми; профиль без VK-маркера и профиль с `vkteams` работают через VK Teams, а `quictt://` из Web UI получает `mode=turn`; Web UI не делает лишний вызов `/api/vk/teams/call`; убраны BOM из скриптов, доков и webui-компонентов. |
+| **Этап 6.11** | Доступность Web UI из LAN | **ГОТОВО, релиз `v0.4.1`** | Сервер открывает `tcp/<web_ui_port>`, держит правило watchdog-ом и восстанавливает его хуком `50-quictt-webui.sh` после пересборки `INPUT` роутером; `normalizeWebUIAddr` дополняет адрес без порта; `quictt-diagnose` и вкладка «Сеть» показывают состояние правила. |
 
 ---
 
@@ -60,11 +61,13 @@
 17. **Watchdog файрвола (Phase 6.8):** сервер каждые 10 секунд проверяет `INPUT udp/<port> ACCEPT` и переустанавливает правило, если NDMS или `awg-manager` пересобрали цепочку (`firewall.RulePresent`/`EnsurePort`, `/opt/sbin/iptables` в приоритете). `S99quictt stop` больше не использует `killall` и ждёт завершения по pid; `install.sh` гасит осиротевший процесс перед заменой бинарника.
 18. **Скорость фазы 1 (Phase 6.9):** главной причиной низкой скорости был flow pinning — один TCP-поток был заперт на одном TURN-рееле на 2 минуты. Теперь `core/transport/pool.go` использует spray-диспетчер: крупные пакеты (> 128 Б) идут round-robin по всем здоровым релеям, мелкие (TCP ACK, DNS) и первые 64 пакета потока остаются на лучшем релее. Сервер раздаёт даунлинк так же (`clientSlot.downlinkIdx`, sticky только для пакетов ≤ 128 Б). Добавлены сокетные буферы 4 МБ (`TunePacketBuffers`, `SetReadBuffer`/`SetWriteBuffer`), MTU по умолчанию 1360, `InitialPacketSize` 1400, 9 потоков по умолчанию, а Android TUN-loop развязан с `SendUplink` через очередь на 512 пакетов. Если замер всё ещё покажет 3–5 Мбит/с на поток, следующий шаг — фаза 2 (QUIC-стримы вместо датаграмм или raw SRTP без внешнего congestion control).
 
+19. **Доступность Web UI из LAN (Phase 6.11):** файрвол открывался только для UDP-порта туннеля, поэтому `INPUT tcp/2223` отсутствовал и панель отвечала лишь на `127.0.0.1`. Теперь `firewall.EnsureTCPPort`/`RulePresentTCP` (обобщённые `openPort`/`rulePresentProto`) ставят TCP-правило, `Server.StartWebFirewallWatch` держит его с тем же интервалом 10 с, а хук `/opt/etc/ndm/netfilter.d/50-quictt-webui.sh` восстанавливает правило сразу после пересборки `INPUT` роутером. `normalizeWebUIAddr` дополняет адрес без порта до `:2223`. Состояние отдаётся в `/api/status` как `web_firewall_rule_*`.
+
 ---
 
-## Последняя локальная проверка (2026-12-06, релиз 0.4.0)
+## Последняя локальная проверка (2026-12-06, релиз 0.4.1)
 
-- `gofmt -l .` — чисто, `go build ./...`, `go vet ./...`, `go test -count=1 ./...` — PASS (включая `TestStreamCredentialsMarksProfileErrorsNotNetwork`, `TestStreamCredentialsKeepsNetworkErrorsUnmarked`, тест режима `quictt://` для `vkteams` и тесты spray-пула).
+- `gofmt -l .` — чисто, `go build ./...`, `go vet ./...`, `go test -count=1 ./...` — PASS (включая `TestStoreNormalizesWebUIAddr`, тесты `errTurnProfile`, режим `quictt://` для `vkteams` и тесты spray-пула).
 - Кросс-сборки `linux/amd64`, `linux/arm64`, `linux/mipsle` (softfloat), `linux/armv7` — PASS; `GOOS=android GOARCH=arm64 go build ./core/mobile/` — PASS.
 - `npm.cmd run build` в `webui/` — PASS (Svelte-бандл собран в `server/api/dist`).
 - Android-сборка и `go test -race` выполняются в GitHub Actions (локально нет Android SDK и cgo).

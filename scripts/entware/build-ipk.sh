@@ -60,8 +60,9 @@ build_ipk_one() {
     cp "$src_bin" "$work/opt/bin/quictt-server"
     cp "$ROOT/scripts/entware/S99quictt" "$work/opt/etc/init.d/S99quictt"
     cp "$ROOT/scripts/entware/netfilter-hook.sh" "$work/opt/etc/ndm/netfilter.d/100-quictt.sh"
+    cp "$ROOT/scripts/entware/netfilter-webui.sh" "$work/opt/etc/ndm/netfilter.d/50-quictt-webui.sh"
     cp "$ROOT/scripts/entware/diagnose.sh" "$work/opt/bin/quictt-diagnose"
-    chmod 755 "$work/opt/bin/quictt-server" "$work/opt/bin/quictt-diagnose" "$work/opt/etc/init.d/S99quictt" "$work/opt/etc/ndm/netfilter.d/100-quictt.sh"
+    chmod 755 "$work/opt/bin/quictt-server" "$work/opt/bin/quictt-diagnose" "$work/opt/etc/init.d/S99quictt" "$work/opt/etc/ndm/netfilter.d/100-quictt.sh" "$work/opt/etc/ndm/netfilter.d/50-quictt-webui.sh"
 
     cat > "$work/CONTROL/control" <<EOF
 Package: quictt
@@ -79,7 +80,7 @@ EOF
 
     cat > "$work/CONTROL/postinst" <<'EOF'
 #!/bin/sh
-chmod +x /opt/bin/quictt-server /opt/bin/quictt-diagnose /opt/etc/init.d/S99quictt /opt/etc/ndm/netfilter.d/100-quictt.sh
+chmod +x /opt/bin/quictt-server /opt/bin/quictt-diagnose /opt/etc/init.d/S99quictt /opt/etc/ndm/netfilter.d/100-quictt.sh /opt/etc/ndm/netfilter.d/50-quictt-webui.sh
 mkdir -p /opt/etc/quictt
 if [ -x /opt/etc/init.d/S99quictt ]; then
     EXISTING=$(/opt/bin/quictt-server -config-dir /opt/etc/quictt -list-clients 2>/dev/null || true)

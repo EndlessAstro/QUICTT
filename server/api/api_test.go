@@ -37,6 +37,12 @@ func (f *fakeDaemon) FirewallRuleState() (present, checked bool, detail string) 
 	return f.fwPresent, f.fwChecked, f.fwDetail
 }
 
+func (f *fakeDaemon) WebFirewallRuleState() (present, checked bool, detail string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return true, true, "tcp/2223 accept rule present"
+}
+
 func (f *fakeDaemon) ActiveClients() []daemon.ActiveClientSnapshot {
 	f.mu.Lock()
 	defer f.mu.Unlock()

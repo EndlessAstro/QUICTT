@@ -2,13 +2,14 @@
   import { apiPost, apiPut } from '../lib/api.js';
 
   export let network = null;
+  export let status = null;
   export let passwordRequired = false;
   export let onSaved = async () => {};
   export let onAuthChanged = async () => {};
 
   let publicHost = '';
   let interfaceTag = 'QUICTT';
-  let mtu = 1280;
+  let mtu = 1360;
   let dnsText = '10.77.0.1';
   let listenAddr = '0.0.0.0:56000';
   let webUIAddr = '0.0.0.0:2223';
@@ -29,7 +30,7 @@
     loadedNonce = JSON.stringify(network);
     publicHost = network.public_host || '';
     interfaceTag = network.interface_tag || 'QUICTT';
-    mtu = network.mtu || 1280;
+    mtu = network.mtu || 1360;
     dnsText = (network.dns || ['10.77.0.1']).join(', ');
     listenAddr = network.listen_addr || '0.0.0.0:56000';
     webUIAddr = network.web_ui_addr || '0.0.0.0:2223';
@@ -168,10 +169,23 @@
           <input id="net-listen" class="input mono" type="text" bind:value={listenAddr} />
         </div>
         <div class="field">
-          <label for="net-webui">HTTP адрес Web UI</label>
+          <label for="net-webui">HTTP адрес Web UI (порт 2223)</label>
           <input id="net-webui" class="input mono" type="text" bind:value={webUIAddr} />
+          <p style="margin:0.35rem 0 0;color:var(--text-muted);font-size:0.78rem;">
+            Оставьте <span class="mono">0.0.0.0:2223</span> — иначе панель будет недоступна с телефона и ПК в LAN.
+          </p>
         </div>
       </div>
+
+      {#if status && status.web_firewall_rule_checked}
+        <div class="alert" class:alert-success={status.web_firewall_rule_present} class:alert-warning={!status.web_firewall_rule_present}>
+          {#if status.web_firewall_rule_present}
+            TCP-порт панели открыт в файрволе роутера; сервер следит за правилом и восстановит его, если NDMS его сбросит.
+          {:else}
+            Правило для TCP-порта панели отсутствует ({status.web_firewall_rule_detail}). Панель может быть недоступна из LAN — перезапустите службу.
+          {/if}
+        </div>
+      {/if}
 
       <button type="submit" class="btn btn-primary" disabled={savingNet}>
         {savingNet ? 'Сохранение...' : 'Сохранить настройки'}

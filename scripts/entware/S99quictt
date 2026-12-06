@@ -53,6 +53,11 @@ start() {
     if [ -x /opt/etc/ndm/netfilter.d/100-quictt.sh ]; then
         type=iptables /opt/etc/ndm/netfilter.d/100-quictt.sh >/dev/null 2>&1 || true
     fi
+    # Re-open the Web UI TCP port: the UDP hook above does not touch it, and
+    # NDMS drops foreign INPUT rules on reload.
+    if [ -x /opt/etc/ndm/netfilter.d/50-quictt-webui.sh ]; then
+        /opt/etc/ndm/netfilter.d/50-quictt-webui.sh iptables >/dev/null 2>&1 || true
+    fi
 }
 
 stop() {

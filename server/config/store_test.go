@@ -32,6 +32,24 @@ func TestStoreInitGeneratesCertPinAndPersists(t *testing.T) {
 	}
 }
 
+func TestStoreNormalizesWebUIAddr(t *testing.T) {
+	cases := map[string]string{
+		// A bare IP would otherwise be read as "this port on every interface"
+		// and silently keep the panel unreachable from the LAN.
+		"192.168.1.1":         "192.168.1.1:2223",
+		"0.0.0.0:2223":        "0.0.0.0:2223",
+		":2224":               ":2224",
+		"127.0.0.1:8080":      "127.0.0.1:8080",
+		"192.168.1.1:22230":   "192.168.1.1:22230",
+		"myrouter.local:2223": "myrouter.local:2223",
+	}
+	for in, want := range cases {
+		if got := normalizeWebUIAddr(in); got != want {
+			t.Fatalf("normalizeWebUIAddr(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestStoreClientCRUDIPAllocationAndAuthStates(t *testing.T) {
 	dir := t.TempDir()
 	st, err := LoadOrInit(dir)

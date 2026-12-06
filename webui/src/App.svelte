@@ -220,6 +220,7 @@
       {:else if activeTab === 'network'}
         <NetworkTab
           {network}
+          {status}
           {passwordRequired}
           onSaved={refreshNetwork}
           onAuthChanged={refreshAuthAndData}

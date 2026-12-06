@@ -301,6 +301,14 @@
 - [x] **Step 2:** Профиль без VK-маркера и профиль с `vkteams` получают VK Teams; `quictt://` из Web UI для `vkteams` получает `mode=turn` по умолчанию.
 - [x] **Step 3:** Web UI ставит маркер VK Teams локально, без `/api/vk/teams/call`; Android не показывает ложное «TURN-реле не заданы» для `vkteams`-профиля.
 - [x] **Step 4:** Версия `0.4.0` в `VERSION`, `core/mobile/bridge.go`, `webui/package.json`/`package-lock.json`; BOM убран из скриптов, доков и svelte-компонентов.
+
+### Task 6.12: Доступность Web UI из LAN (`v0.4.1`)
+**Files:** `server/firewall/firewall.go` (+ `firewall_linux.go`, `firewall_other.go`), `server/daemon/server.go`, `cmd/quictt-server/main.go`, `server/api/router.go`, `server/config/store.go` (+ тест), `scripts/entware/{netfilter-webui.sh,S99quictt,install.sh,uninstall.sh,diagnose.sh,build-ipk.sh}`, `webui/src/{App.svelte,app.css,components/NetworkTab.svelte}`
+
+- [x] **Step 1:** `firewall.OpenTCP`/`EnsureTCPPort`/`RulePresentTCP` на базе обобщённых `openPort`/`rulePresentProto`; заглушки для не-Linux.
+- [x] **Step 2:** `Server.StartWebFirewallWatch` — watchdog TCP-правила панели с тем же интервалом 10 с; состояние в `/api/status` (`web_firewall_rule_*`).
+- [x] **Step 3:** Хук `50-quictt-webui.sh` (ставится `install.sh` и в `.ipk`, удаляется `uninstall.sh`, запускается из `S99quictt start`); shellcheck в Guard.
+- [x] **Step 4:** `normalizeWebUIAddr` дополняет адрес без порта до `:2223`; `quictt-diagnose` проверяет панель; вкладка «Сеть» показывает состояние правила; версия `0.4.1`.
 ### Task 6.6: Тесты, документация, релиз
 - [x] `go test -race ./...`, `go vet ./...`, сборка WebUI и Android — зелёные в GitHub Actions (на коммите `b24361f`); локально пройдены `gofmt`, `go build/vet/test`, WebUI-сборка и кросс-сборки `arm64`/`armv7`/`mipsel`/`amd64`.
 - [x] Обновить `docs/TURN_PROVIDERS.md`, `README.md`, `CHANGELOG.md`; релиз [`v0.3.0`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.0) опубликован (APK, IPK, бинарники, `SHA256SUMS.txt`).
