@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/EndlessAstro/QUICTT/server/api"
 	"github.com/EndlessAstro/QUICTT/server/config"
 	"github.com/EndlessAstro/QUICTT/server/daemon"
+	"github.com/EndlessAstro/QUICTT/server/firewall"
 	"github.com/EndlessAstro/QUICTT/server/ndms"
 	"github.com/EndlessAstro/QUICTT/server/tun"
 )
@@ -50,6 +53,7 @@ func main() {
 	noNDMS := flag.Bool("no-ndms", false, "skip router RCI OpkgTun integration (standard Linux TUN mode)")
 	noRCI := flag.Bool("no-rci", false, "alias for -no-ndms: skip router RCI integration (standard Linux TUN mode)")
 	memoryTUN := flag.Bool("memory-tun", false, "use in-memory virtual TUN (for local development and smoke tests)")
+	noFirewall := flag.Bool("no-firewall", false, "do not try to open the UDP port in the host firewall")
 	rciURL := flag.String("rci-url", ndms.DefaultRCIBaseURL, "router local RCI HTTP URL")
 
 	addClient := flag.String("add-client", "", "create a new client with the given name, print quictt:// URI, and exit")
@@ -190,17 +194,8 @@ func main() {
 			log.Fatalf("[TUN] %v", err)
 		}
 	}
-	if !*memoryTUN {
-		const hookPath = "/opt/etc/ndm/netfilter.d/100-quictt.sh"
-		if st, statErr := os.Stat(hookPath); statErr == nil && !st.IsDir() {
-			cmd := exec.Command(hookPath)
-			cmd.Env = append(os.Environ(), "type=iptables")
-			if out, hookErr := cmd.CombinedOutput(); hookErr != nil {
-				log.Printf("[NETFILTER] hook warning: %v (%s)", hookErr, strings.TrimSpace(string(out)))
-			} else {
-				log.Printf("[NETFILTER] applied firewall/NAT rules via %s", hookPath)
-			}
-		}
+	if !*memoryTUN && !*noFirewall {
+		applyFirewall(cfg.ListenAddr)
 	}
 
 	srv, err := daemon.NewServer(store, tunDev, Version)
@@ -261,4 +256,58 @@ func main() {
 	if err := srv.Stop(); err != nil {
 		log.Printf("[SYS] stop error: %v", err)
 	}
+}
+
+// applyFirewall opens the UDP tunnel port in the host firewall.
+//
+// On an Entware router the NDMS netfilter hook does much more than open the
+// port (NAT, forwarding, DNS DNAT, MSS clamping), so it is run first when
+// present. Afterwards the portable backend runs as well: it is idempotent and
+// covers the common case where the hook's PATH cannot find /opt/sbin/iptables.
+// On a plain VPS the hook is absent and only the portable backend runs.
+func applyFirewall(listenAddr string) {
+	port := listenPort(listenAddr)
+
+	const hookPath = "/opt/etc/ndm/netfilter.d/100-quictt.sh"
+	if st, statErr := os.Stat(hookPath); statErr == nil && !st.IsDir() {
+		cmd := exec.Command(hookPath)
+		cmd.Env = append(os.Environ(), "type=iptables")
+		if out, hookErr := cmd.CombinedOutput(); hookErr != nil {
+			log.Printf("[NETFILTER] hook warning: %v (%s)", hookErr, strings.TrimSpace(string(out)))
+		} else {
+			log.Printf("[NETFILTER] applied firewall/NAT rules via %s", hookPath)
+		}
+	}
+
+	if port <= 0 {
+		log.Printf("[FIREWALL] could not parse UDP port from listen address %q; open it manually", listenAddr)
+		return
+	}
+	results := firewall.OpenUDP(port)
+	for _, r := range results {
+		switch {
+		case r.Applied:
+			log.Printf("[FIREWALL] %s: %s", r.Backend, r.Detail)
+		case r.Detail == "not installed", r.Detail == "inactive", r.Detail == "not running":
+			// Expected on hosts that do not use this backend.
+		default:
+			log.Printf("[FIREWALL] %s: %s", r.Backend, r.Detail)
+		}
+	}
+	if !firewall.AnyApplied(results) {
+		log.Printf("[FIREWALL] no local rule was applied for udp/%d. If clients time out, open UDP %d in your cloud provider's security group / firewall panel", port, port)
+	}
+}
+
+// listenPort extracts the numeric UDP port from a listen address.
+func listenPort(addr string) int {
+	_, portStr, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return 0
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		return 0
+	}
+	return port
 }

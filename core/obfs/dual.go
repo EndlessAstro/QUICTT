@@ -34,16 +34,17 @@ type peerObfsState struct {
 // both Direct Stealth (AEAD) clients and TURN-relayed RTP-wrapped clients,
 // while silently dropping unauthenticated scanner traffic with zero response bytes.
 type DualConn struct {
-	pc             net.PacketConn
-	directAEAD     cipher.AEAD
-	rtpKey         []byte
-	srtp           *srtpCodec
-	seq            atomic.Uint32
-	srtpTS         atomic.Uint32
-	srtpLastWrite  atomic.Int64
-	droppedPackets atomic.Uint64
-	junkPackets    atomic.Uint64
-	probePackets   atomic.Uint64
+	pc              net.PacketConn
+	directAEAD      cipher.AEAD
+	rtpKey          []byte
+	srtp            *srtpCodec
+	seq             atomic.Uint32
+	srtpTS          atomic.Uint32
+	srtpLastWrite   atomic.Int64
+	receivedPackets atomic.Uint64
+	droppedPackets  atomic.Uint64
+	junkPackets     atomic.Uint64
+	probePackets    atomic.Uint64
 
 	peersMu sync.RWMutex
 	peers   map[string]peerObfsState
@@ -81,6 +82,11 @@ func WrapDualPacketConn(pc net.PacketConn, obfsKey []byte) (*DualConn, error) {
 
 // DroppedPackets returns how many unauthenticated/garbage packets were silently discarded.
 func (c *DualConn) DroppedPackets() uint64 { return c.droppedPackets.Load() }
+
+// ReceivedPackets returns how many UDP datagrams were read from the socket,
+// including unauthenticated ones. A zero value after startup means nothing
+// reaches the host (firewall, wrong public IP/port or CGNAT).
+func (c *DualConn) ReceivedPackets() uint64 { return c.receivedPackets.Load() }
 
 // JunkPackets returns how many authenticated handshake junk frames were ignored.
 func (c *DualConn) JunkPackets() uint64 { return c.junkPackets.Load() }
@@ -141,6 +147,7 @@ func (c *DualConn) ReadFrom(p []byte) (int, net.Addr, error) {
 		if err != nil {
 			return 0, addr, err
 		}
+		c.receivedPackets.Add(1)
 
 		// 1. Try Direct AEAD first.
 		if n >= minDirect {

@@ -19,18 +19,19 @@ var wsUpgrader = websocket.Upgrader{
 
 // TelemetryMessage is broadcast periodically over /api/ws.
 type TelemetryMessage struct {
-	Type           string `json:"type"`
-	Timestamp      int64  `json:"ts"`
-	UptimeSec      int64  `json:"uptime_sec"`
-	ActiveClients  int    `json:"active_clients"`
-	ActiveStreams  int    `json:"active_streams"`
-	TotalTxBytes   uint64 `json:"total_tx_bytes"`
-	TotalRxBytes   uint64 `json:"total_rx_bytes"`
-	TxRateBps      uint64 `json:"tx_rate_bps"`
-	RxRateBps      uint64 `json:"rx_rate_bps"`
-	DroppedPackets uint64 `json:"dropped_packets"`
-	MemAllocBytes  uint64 `json:"mem_alloc_bytes"`
-	NumGoroutine   int    `json:"num_goroutine"`
+	Type            string `json:"type"`
+	Timestamp       int64  `json:"ts"`
+	UptimeSec       int64  `json:"uptime_sec"`
+	ActiveClients   int    `json:"active_clients"`
+	ActiveStreams   int    `json:"active_streams"`
+	TotalTxBytes    uint64 `json:"total_tx_bytes"`
+	TotalRxBytes    uint64 `json:"total_rx_bytes"`
+	TxRateBps       uint64 `json:"tx_rate_bps"`
+	RxRateBps       uint64 `json:"rx_rate_bps"`
+	DroppedPackets  uint64 `json:"dropped_packets"`
+	ReceivedPackets uint64 `json:"received_packets"`
+	MemAllocBytes   uint64 `json:"mem_alloc_bytes"`
+	NumGoroutine    int    `json:"num_goroutine"`
 }
 
 // LogMessage carries a single log line over /api/ws.
@@ -130,17 +131,18 @@ func (s *Server) buildTelemetrySnapshot(totalTx, totalRx, txRate, rxRate uint64)
 	}
 
 	return TelemetryMessage{
-		Type:           "telemetry",
-		Timestamp:      time.Now().Unix(),
-		UptimeSec:      uptime,
-		ActiveClients:  len(active),
-		ActiveStreams:  streams,
-		TotalTxBytes:   totalTx,
-		TotalRxBytes:   totalRx,
-		TxRateBps:      txRate,
-		RxRateBps:      rxRate,
-		DroppedPackets: s.daemon.DroppedPackets(),
-		MemAllocBytes:  ms.Alloc,
-		NumGoroutine:   runtime.NumGoroutine(),
+		Type:            "telemetry",
+		Timestamp:       time.Now().Unix(),
+		UptimeSec:       uptime,
+		ActiveClients:   len(active),
+		ActiveStreams:   streams,
+		TotalTxBytes:    totalTx,
+		TotalRxBytes:    totalRx,
+		TxRateBps:       txRate,
+		RxRateBps:       rxRate,
+		DroppedPackets:  s.daemon.DroppedPackets(),
+		ReceivedPackets: s.daemon.ReceivedPackets(),
+		MemAllocBytes:   ms.Alloc,
+		NumGoroutine:    runtime.NumGoroutine(),
 	}
 }

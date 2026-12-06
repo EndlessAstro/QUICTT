@@ -15,6 +15,7 @@
   $: txRate = telemetry ? telemetry.tx_rate_bps : 0;
   $: rxRate = telemetry ? telemetry.rx_rate_bps : 0;
   $: dropped = telemetry ? telemetry.dropped_packets : (status ? status.dropped_packets : 0);
+  $: received = telemetry ? telemetry.received_packets : (status ? status.received_packets : 0);
   $: memAlloc = telemetry ? telemetry.mem_alloc_bytes : (status ? status.mem_alloc_bytes : 0);
   $: goroutines = telemetry ? telemetry.num_goroutine : (status ? status.num_goroutine : 0);
 </script>
@@ -51,8 +52,13 @@
     <div class="stat-label">Система и защита</div>
     <div class="stat-value tabular">{formatUptime(uptime)}</div>
     <div class="stat-sub tabular">
-      ОЗУ Go: {formatBytes(memAlloc)} · Отброшено UDP: {dropped} · Go: {goroutines}
+      ОЗУ Go: {formatBytes(memAlloc)} · Получено UDP: {received} · Отброшено UDP: {dropped} · Go: {goroutines}
     </div>
+    {#if received === 0}
+      <div class="stat-sub" style="color:var(--warning,#d97706);margin-top:0.35rem;">
+        UDP-пакеты ещё не приходили: если клиент пытается подключиться, порт блокирует файрвол или облачная группа безопасности, либо неверен публичный IP/порт.
+      </div>
+    {/if}
   </div>
 </div>
 

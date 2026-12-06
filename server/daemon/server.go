@@ -151,7 +151,7 @@ func (s *Server) Start(ctx context.Context) error {
 	s.ln = ln
 	s.listenAddr = rawConn.LocalAddr().(*net.UDPAddr)
 
-	s.wg.Add(2)
+	s.wg.Add(3)
 	go func() {
 		defer s.wg.Done()
 		s.acceptLoop(runCtx)
@@ -160,6 +160,7 @@ func (s *Server) Start(ctx context.Context) error {
 		defer s.wg.Done()
 		s.tunDownlinkLoop(runCtx)
 	}()
+	go s.statsLoop(runCtx)
 
 	log.Printf("[QUICTT] server listening on %s (tun=%s, tag=%s, mtu=%d)",
 		s.listenAddr.String(), s.tunDev.Name(), cfg.InterfaceTag, cfg.MTU)
@@ -177,6 +178,45 @@ func (s *Server) DroppedPackets() uint64 {
 		return 0
 	}
 	return s.dual.DroppedPackets()
+}
+
+// ReceivedPackets returns how many UDP datagrams reached the socket, including
+// unauthenticated ones. It is the fastest way to tell "firewall blocked us"
+// (zero) from "packets arrive but fail auth" (high dropped count).
+func (s *Server) ReceivedPackets() uint64 {
+	if s.dual == nil {
+		return 0
+	}
+	return s.dual.ReceivedPackets()
+}
+
+// statsLoop periodically reports UDP ingress counters so an operator can tell a
+// firewall/CGNAT problem (no packets at all) from a profile/obfs mismatch
+// (packets arrive but are dropped).
+func (s *Server) statsLoop(ctx context.Context) {
+	defer s.wg.Done()
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
+	var lastRx, lastDrop uint64
+	noTrafficWarned := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			rx := s.ReceivedPackets()
+			drop := s.DroppedPackets()
+			switch {
+			case rx == 0 && !noTrafficWarned:
+				log.Printf("[DIAG] no UDP packets received on %s yet. If a client is trying to connect, the port is blocked (host firewall / cloud security group) or the public IP/port is wrong", s.listenAddr)
+				noTrafficWarned = true
+			case rx > 0 && (rx != lastRx || drop != lastDrop):
+				log.Printf("[DIAG] udp received=%d dropped=%d junk=%d probe=%d active=%d", rx, drop, s.dual.JunkPackets(), s.dual.ProbePackets(), len(s.ActiveClients()))
+			}
+			lastRx, lastDrop = rx, drop
+		}
+	}
 }
 
 // ActiveClients returns a live snapshot of currently connected client devices.

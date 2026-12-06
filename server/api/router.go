@@ -25,6 +25,7 @@ const defaultReleaseCheckURL = "https://api.github.com/repos/EndlessAstro/QUICTT
 type DaemonView interface {
 	ActiveClients() []daemon.ActiveClientSnapshot
 	DroppedPackets() uint64
+	ReceivedPackets() uint64
 }
 
 // TagUpdater applies live NDMS OpkgTun interface tag changes.
@@ -283,27 +284,28 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":         s.runtime.Version,
-		"uptime_sec":      uptime,
-		"go_arch":         runtime.GOOS + "/" + runtime.GOARCH,
-		"tun_name":        s.runtime.TUNName,
-		"ndms_name":       s.runtime.NDMSName,
-		"ndms_managed":    s.runtime.NDMSManaged,
-		"interface_tag":   cfg.InterfaceTag,
-		"listen_addr":     cfg.ListenAddr,
-		"web_ui_addr":     cfg.WebUIAddr,
-		"public_host":     cfg.PublicHost,
-		"mtu":             cfg.MTU,
-		"subnet_cidr":     cfg.SubnetCIDR,
-		"cert_pin":        cfg.CertPin,
-		"total_clients":   len(cfg.Clients),
-		"active_clients":  active,
-		"active_streams":  activeStreams,
-		"total_tx_bytes":  totalTx,
-		"total_rx_bytes":  totalRx,
-		"dropped_packets": s.daemon.DroppedPackets(),
-		"mem_alloc_bytes": ms.Alloc,
-		"num_goroutine":   runtime.NumGoroutine(),
+		"version":          s.runtime.Version,
+		"uptime_sec":       uptime,
+		"go_arch":          runtime.GOOS + "/" + runtime.GOARCH,
+		"tun_name":         s.runtime.TUNName,
+		"ndms_name":        s.runtime.NDMSName,
+		"ndms_managed":     s.runtime.NDMSManaged,
+		"interface_tag":    cfg.InterfaceTag,
+		"listen_addr":      cfg.ListenAddr,
+		"web_ui_addr":      cfg.WebUIAddr,
+		"public_host":      cfg.PublicHost,
+		"mtu":              cfg.MTU,
+		"subnet_cidr":      cfg.SubnetCIDR,
+		"cert_pin":         cfg.CertPin,
+		"total_clients":    len(cfg.Clients),
+		"active_clients":   active,
+		"active_streams":   activeStreams,
+		"total_tx_bytes":   totalTx,
+		"total_rx_bytes":   totalRx,
+		"dropped_packets":  s.daemon.DroppedPackets(),
+		"received_packets": s.daemon.ReceivedPackets(),
+		"mem_alloc_bytes":  ms.Alloc,
+		"num_goroutine":    runtime.NumGoroutine(),
 	})
 }
 

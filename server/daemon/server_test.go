@@ -211,4 +211,7 @@ func TestServerDaemonEndToEndWithClientEngine(t *testing.T) {
 	if srv.DroppedPackets() < 1 {
 		t.Fatalf("expected DroppedPackets >= 1, got %d", srv.DroppedPackets())
 	}
+	if srv.ReceivedPackets() < 1 {
+		t.Fatalf("expected ReceivedPackets >= 1, got %d", srv.ReceivedPackets())
+	}
 }

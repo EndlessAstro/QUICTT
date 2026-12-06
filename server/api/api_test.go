@@ -40,6 +40,12 @@ func (f *fakeDaemon) DroppedPackets() uint64 {
 	return f.dropped
 }
 
+func (f *fakeDaemon) ReceivedPackets() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dropped
+}
+
 type fakeTagUpdater struct {
 	mu      sync.Mutex
 	calls   []string
