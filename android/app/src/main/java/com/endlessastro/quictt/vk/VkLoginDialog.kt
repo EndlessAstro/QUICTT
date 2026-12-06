@@ -30,11 +30,14 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
 private const val VK_AUTH_URL =
-    "https://oauth.vk.com/authorize?client_id=6287487&display=page" +
+    "https://oauth.vk.com/authorize?client_id=6287487&display=mobile" +
         "&redirect_uri=https%3A%2F%2Foauth.vk.com%2Fblank.html" +
-        "&response_type=token&scope=1073737727&v=5.199"
+        "&response_type=token&scope=messages&state=quictt&v=5.199"
 private const val VK_REDIRECT_PREFIX = "https://oauth.vk.com/blank.html"
 private const val VK_REDIRECT_PREFIX_RU = "https://oauth.vk.ru/blank.html"
+private val VK_AUTH_HEADERS = mapOf(
+    "Accept-Language" to "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7"
+)
 
 /**
  * Human-in-the-loop VK login. The user signs in (and solves any captcha) inside a
@@ -110,7 +113,10 @@ internal fun buildVkWebView(context: Context, onToken: (String) -> Unit): WebVie
     return WebView(context).apply {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
-        settings.userAgentString = settings.userAgentString + " QuicttVK/1.0"
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        // Keep the stock WebView user agent: VK serves a reduced/legacy login
+        // page to unknown UA suffixes, which ends in "Unknown method passed".
 
         fun deliver(rawUrl: String?): Boolean {
             val token = rawUrl?.let { VkTokenParser.parse(it) } ?: return false
@@ -147,7 +153,7 @@ internal fun buildVkWebView(context: Context, onToken: (String) -> Unit): WebVie
             }
         }
 
-        loadUrl(VK_AUTH_URL)
+        loadUrl(VK_AUTH_URL, VK_AUTH_HEADERS)
     }
 }
 

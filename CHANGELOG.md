@@ -2,6 +2,15 @@
 
 Все значимые изменения в проекте QUICTT фиксируются в этом файле в формате [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
+## [0.3.6] - 2026-12-06
+
+### Added
+- **`quictt-diagnose` на сервере/роутере:** read-only скрипт `scripts/entware/diagnose.sh` (устанавливается в `/opt/bin/quictt-diagnose`, входит в `.ipk`) показывает UDP-листенер, правила `iptables`/`nftables`/`ufw`/`firewalld`, адреса интерфейсов и процесс `quictt-server`, а затем печатает следующие шаги. Запуск: `quictt-diagnose 56000`.
+
+### Changed
+- **Вход в VK приведён к рабочей схеме:** WebView открывает `oauth.vk.com/authorize` с `client_id=6287487`, `display=mobile`, `scope=messages`, `state=quictt` и заголовком `Accept-Language: ru-RU`; убран самодельный суффикс User-Agent, из-за которого VK отдавал урезанную страницу и ошибку `Unknown method passed [3]`. Для TURN-режима по-прежнему достаточно «VK Teams (авто)» без логина.
+- **`iptables` вызывается с `-w 5`:** сервер ждёт xtables-lock (важно на роутере, где NDMS параллельно перезагружает netfilter) и автоматически повторяет команду без `-w` на старых бинарниках.
+
 ## [0.3.5] - 2026-12-06
 
 ### Added

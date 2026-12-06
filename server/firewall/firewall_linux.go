@@ -35,10 +35,10 @@ func tryIPTables(port int) Result {
 		return Result{Backend: name, Detail: "not installed"}
 	}
 	rule := []string{"-p", "udp", "--dport", strconv.Itoa(port), "-j", "ACCEPT"}
-	if _, err := run(bin, append([]string{"-C", "INPUT"}, rule...)...); err == nil {
+	if _, err := iptables(bin, append([]string{"-C", "INPUT"}, rule...)...); err == nil {
 		return Result{Backend: name, Applied: true, Detail: "INPUT accept rule already present"}
 	}
-	if out, err := run(bin, append([]string{"-I", "INPUT", "1"}, rule...)...); err != nil {
+	if out, err := iptables(bin, append([]string{"-I", "INPUT", "1"}, rule...)...); err != nil {
 		return Result{Backend: name, Detail: compact(out, err)}
 	}
 	return Result{Backend: name, Applied: true, Detail: "inserted INPUT accept rule for udp/" + strconv.Itoa(port)}
@@ -110,6 +110,20 @@ func findBin(name string, candidates ...string) string {
 func run(bin string, args ...string) (string, error) {
 	out, err := exec.Command(bin, args...).CombinedOutput()
 	return string(out), err
+}
+
+// iptables waits for the xtables lock (-w) and retries without it on old
+// binaries that do not understand the flag.
+func iptables(bin string, args ...string) (string, error) {
+	out, err := run(bin, append([]string{"-w", "5"}, args...)...)
+	if err == nil {
+		return out, nil
+	}
+	low := strings.ToLower(out)
+	if strings.Contains(low, "unknown option") || strings.Contains(low, "invalid option") || strings.Contains(low, "unrecognized option") {
+		return run(bin, args...)
+	}
+	return out, err
 }
 
 func compact(out string, err error) string {

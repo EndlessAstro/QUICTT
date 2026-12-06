@@ -13,6 +13,7 @@ BIN_PATH="/opt/bin/quictt-server"
 CONF_DIR="/opt/etc/quictt"
 INIT_PATH="/opt/etc/init.d/S99quictt"
 HOOK_PATH="/opt/etc/ndm/netfilter.d/100-quictt.sh"
+DIAG_PATH="/opt/bin/quictt-diagnose"
 TMP_DIR="/opt/tmp/quictt-install"
 
 log() {
@@ -124,6 +125,13 @@ else
 fi
 chmod +x "$HOOK_PATH"
 
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/diagnose.sh" ]; then
+    cp "$SCRIPT_DIR/diagnose.sh" "$DIAG_PATH"
+else
+    download_file "$RAW_BASE/diagnose.sh" "$DIAG_PATH"
+fi
+chmod +x "$DIAG_PATH"
+
 if [ -n "${QUICTT_HOST:-}" ]; then
     "$BIN_PATH" -config-dir "$CONF_DIR" -host "$QUICTT_HOST" -list-clients >/dev/null 2>&1 || true
 fi
@@ -145,6 +153,7 @@ echo "=========================================================="
 echo "  Binary:   $BIN_PATH"
 echo "  Config:   $CONF_DIR/config.json"
 echo "  Service:  $INIT_PATH {start|stop|restart|status}"
+echo "  Diagnose: $DIAG_PATH [udp-port]"
 echo "  Iface tag: QUICTT (registered on allocated OpkgTun interface via RCI)"
 if [ -n "$FIRST_URI" ]; then
     echo ""
