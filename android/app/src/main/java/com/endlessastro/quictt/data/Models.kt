@@ -1,4 +1,4 @@
-﻿package com.endlessastro.quictt.data
+package com.endlessastro.quictt.data
 
 import com.endlessastro.quictt.policy.ProfileUriParser
 import com.endlessastro.quictt.policy.QuicttProfile

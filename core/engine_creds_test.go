@@ -20,8 +20,12 @@ func (f *fakeMultiProvider) GetCredentials(ctx context.Context) (transport.TurnC
 	return f.GetCredentialsForStream(ctx, 1)
 }
 
-func (f *fakeMultiProvider) GetCredentialsForStream(_ context.Context, streamID int) (transport.TurnCredentials, error) {
+func (f *fakeMultiProvider) GetCredentialsForStream(ctx context.Context, streamID int) (transport.TurnCredentials, error) {
 	f.calls = append(f.calls, streamID)
+	if err := ctx.Err(); err != nil {
+		// Real providers abort their HTTP call with the context error.
+		return transport.TurnCredentials{}, err
+	}
 	if streamID == f.failOn {
 		return transport.TurnCredentials{}, errors.New("vk flood control")
 	}
@@ -71,5 +75,40 @@ func TestStreamCredentialsWrapsProviderError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "stream 4") || !strings.Contains(err.Error(), "flood") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// A broken VK/JSON configuration must never be reported to the user as
+// "the TURN relay could not reach the server, open UDP <port>": that advice
+// sends them chasing firewalls when the real fix is the profile.
+func TestStreamCredentialsMarksProfileErrorsNotNetwork(t *testing.T) {
+	engine := &ClientEngine{}
+	for name, provider := range map[string]*fakeMultiProvider{
+		"provider error": {failOn: 2},
+		"empty URLs":     {emptyOn: 2},
+	} {
+		_, err := engine.streamCredentials(context.Background(), 2, provider)
+		if err == nil {
+			t.Fatalf("%s: expected error", name)
+		}
+		if !errors.Is(err, errTurnProfile) {
+			t.Fatalf("%s: error %v is not marked as a profile error", name, err)
+		}
+	}
+}
+
+// A cancelled context means the overall connect deadline expired: that is a
+// real network timeout and must keep the firewall/port hint.
+func TestStreamCredentialsKeepsNetworkErrorsUnmarked(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	engine := &ClientEngine{}
+	provider := &fakeMultiProvider{failOn: 1}
+	_, err := engine.streamCredentials(ctx, 1, provider)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if errors.Is(err, errTurnProfile) {
+		t.Fatalf("cancelled context must stay a network error, got %v", err)
 	}
 }

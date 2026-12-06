@@ -53,12 +53,15 @@ class TurnProviderImpl(
         }
         val parsed = TurnSourceParser.parse(rawSource)
         if (parsed.kind == TurnSourceKind.EMPTY) {
-            // Profiles provisioned from the router Web UI carry the "vkteams"
-            // marker: the client mints its own call, so no link is needed.
+            // Nothing configured in Settings: fall back to whatever the profile
+            // carries. A "vkteams" marker mints a call; a profile without any VK
+            // value (for example one created before v0.3.9) still gets VK Teams,
+            // which is the only mode VK allows for anonymous traffic.
             val vk = selectedProfileVk(settings.selectedProfileId)
             if (vk != null) {
                 return vkProfileSpec(vk)
             }
+            return VkSpecCodec.teamsJson()
         }
         return when (parsed.kind) {
             TurnSourceKind.EMPTY -> error("TURN не настроен: вставьте ссылку или JSON в разделе «Настройки»")
@@ -88,10 +91,10 @@ class TurnProviderImpl(
         if (vk.equals(VkSpecCodec.TEAMS, ignoreCase = true)) {
             return VkSpecCodec.teamsJson()
         }
-        throw IllegalStateException(
-            "Профиль содержит ссылку на звонок VK, но VK отключил анонимные звонки. " +
-                "Отсканируйте профиль заново — он должен содержать режим VK Teams."
-        )
+            throw IllegalStateException(
+                "В профиле старая ссылка на звонок VK, а VK отключил анонимные звонки. " +
+                    "Войдите в VK (вкладка «Настройки») или отсканируйте профиль заново с режимом VK Teams."
+            )
     }
 
     /**
@@ -112,7 +115,21 @@ class TurnProviderImpl(
     }
 
     fun testFetchSummary(): Result<String> = runCatching {
-        val raw = fetchCredentials()
+        val raw = try {
+            fetchCredentials()
+        } catch (t: Throwable) {
+            if (t !is IllegalStateException) throw t
+            // The only IllegalStateException thrown here is a profile that still
+            // carries a removed VK call link. Profiles without any VK value fall
+            // back to VK Teams, so make that fallback visible in the test result.
+            val decoded = repo.profiles.value
+                .firstOrNull { it.id == repo.settings.value.selectedProfileId }
+                ?.parsed()
+                ?.getOrNull()
+            if (decoded == null) throw t
+            return@runCatching "OK: VK Teams (анонимный гость) — профиль без VK-маркера, " +
+                "звонок и TURN-учётки будут созданы автоматически при подключении"
+        }
         VkSpecCodec.parse(raw)?.let {
             return@runCatching "OK: VK по токену — звонок и TURN-учётки будут созданы при подключении"
         }

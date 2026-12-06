@@ -1,4 +1,4 @@
-﻿package com.endlessastro.quictt.policy
+package com.endlessastro.quictt.policy
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -19,7 +19,7 @@ data class QuicttProfile(
     val mtu: Int = 1360,
     val dns: List<String> = listOf("10.77.0.1"),
     @SerialName("turn_streams") val turnStreams: Int = 9,
-    /** Optional VK Calls join links/hashes pre-provisioned by the server (hash mode only). */
+    /** Optional VK mode carried by the profile: only the "vkteams" marker is valid. */
     val vk: String = ""
 )
 

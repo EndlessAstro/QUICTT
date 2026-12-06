@@ -43,10 +43,9 @@ type Profile struct {
 	MTU         int      `json:"mtu"`
 	DNS         []string `json:"dns,omitempty"`
 	TurnStreams int      `json:"turn_streams,omitempty"`
-	// VK is an optional list of VK Calls join links or hashes pre-provisioned
-	// by the server. Items are separated by newlines, commas or semicolons.
-	// Only anonymous hash mode is allowed here; access tokens must never be
-	// embedded in a shareable quictt:// URI or QR code.
+	// VK is the optional VK mode of the profile. Only the VKTeamsMarkerValue
+	// ("vkteams") is accepted: VK disabled anonymous call joins, and access
+	// tokens must never be embedded in a shareable quictt:// URI or QR code.
 	VK string `json:"vk,omitempty"`
 }
 

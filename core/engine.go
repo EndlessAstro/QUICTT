@@ -275,7 +275,11 @@ func (e *ClientEngine) connectActiveTransport(ctx context.Context) error {
 
 	if len(newSessions) == 0 {
 		if lastErr != nil {
-			if active == transport.ModeTurn && !strings.Contains(lastErr.Error(), "0x04") {
+			// Only a network-level TURN failure can be blamed on the server or
+			// its UDP port. A credential-provider error means the profile or the
+			// VK spec is wrong, so retrying the port will never help.
+			networkFail := !errors.Is(lastErr, errTurnProfile)
+			if active == transport.ModeTurn && networkFail && !strings.Contains(lastErr.Error(), "0x04") {
 				return fmt.Errorf("%w (TURN-релей не достучался до сервера: проверьте, что quictt-server запущен и UDP-порт %d доступен из интернета — фаервол, проброс порта или CGNAT)", lastErr, e.cfg.Profile.Port)
 			}
 			return lastErr
@@ -302,14 +306,23 @@ func (e *ClientEngine) connectActiveTransport(ctx context.Context) error {
 	return nil
 }
 
+// errTurnProfile marks TURN failures caused by the profile/provider rather than
+// by the network. Wrapping such an error keeps the user-facing hint honest.
+var errTurnProfile = errors.New("core: TURN profile is invalid")
+
 // streamCredentials asks a multi-credential provider for a fresh set for one stream.
 func (e *ClientEngine) streamCredentials(ctx context.Context, streamID int, provider transport.MultiTurnCredentialsProvider) (transport.TurnCredentials, error) {
 	creds, err := provider.GetCredentialsForStream(ctx, streamID)
 	if err != nil {
-		return transport.TurnCredentials{}, fmt.Errorf("stream %d TURN credentials: %w", streamID, err)
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+			// The overall connect deadline cancelled this stream: that is a real
+			// network timeout, not a bad profile.
+			return transport.TurnCredentials{}, fmt.Errorf("stream %d TURN credentials: %w", streamID, err)
+		}
+		return transport.TurnCredentials{}, fmt.Errorf("stream %d TURN credentials: %w: %v", streamID, errTurnProfile, err)
 	}
 	if len(creds.URLs) == 0 {
-		return transport.TurnCredentials{}, fmt.Errorf("stream %d: TURN provider returned zero URLs", streamID)
+		return transport.TurnCredentials{}, fmt.Errorf("stream %d: %w: TURN provider returned zero URLs", streamID, errTurnProfile)
 	}
 	return creds, nil
 }
