@@ -115,21 +115,7 @@ class TurnProviderImpl(
     }
 
     fun testFetchSummary(): Result<String> = runCatching {
-        val raw = try {
-            fetchCredentials()
-        } catch (t: Throwable) {
-            if (t !is IllegalStateException) throw t
-            // The only IllegalStateException thrown here is a profile that still
-            // carries a removed VK call link. Profiles without any VK value fall
-            // back to VK Teams, so make that fallback visible in the test result.
-            val decoded = repo.profiles.value
-                .firstOrNull { it.id == repo.settings.value.selectedProfileId }
-                ?.parsed()
-                ?.getOrNull()
-            if (decoded == null) throw t
-            return@runCatching "OK: VK Teams (анонимный гость) — профиль без VK-маркера, " +
-                "звонок и TURN-учётки будут созданы автоматически при подключении"
-        }
+        val raw = fetchCredentials()
         VkSpecCodec.parse(raw)?.let {
             return@runCatching "OK: VK по токену — звонок и TURN-учётки будут созданы при подключении"
         }
@@ -237,7 +223,17 @@ class TurnProviderImpl(
                 ?: error("Некорректный JSON-массив iceServers")
             return extractFromIceServersArray(arr, ttl = 3600)
         }
-        val root = json.parseToJsonElement(trimmed).jsonObject
+        val root = runCatching { json.parseToJsonElement(trimmed).jsonObject }.getOrElse {
+            // Not a JSON object (for example a bare https:// URL or a plain
+            // turn:// list pasted into the field). Hand it back untouched so
+            // the TURN layer can parse it instead of dying on a JSON error.
+            return trimmed
+        }
+        if (root.isEmpty()) {
+            // "{}" is what VkSpecCodec.teamsJson() emits for the VK Teams
+            // marker: an empty object behaves exactly like an empty field.
+            return VkSpecCodec.teamsJson()
+        }
         val iceServers = root["iceServers"] as? JsonArray
         if (iceServers != null) {
             val ttl = root["ttl"]?.jsonPrimitive?.intOrNull
@@ -245,12 +241,17 @@ class TurnProviderImpl(
             return extractFromIceServersArray(iceServers, ttl)
         }
 
-        // Flat JSON object {"urls":[...], "username":"...", "password":"..."}
-        val flatUrls = (root["urls"] as? JsonArray)
-            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-            ?.filter { it.isNotBlank() }
-            ?: emptyList()
-        require(flatUrls.isNotEmpty()) { "JSON провайдера TURN не содержит массива urls" }
+        // Flat JSON object {"urls":[...], "username":"...", "password":"..."}.
+        // urls may be an array or a single string, as many TURN APIs return.
+        val flatUrls = when (val uEl = root["urls"]) {
+            is JsonArray -> uEl.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            is JsonPrimitive -> listOfNotNull(uEl.contentOrNull)
+            else -> emptyList()
+        }.map { it.trim() }.filter { it.isNotEmpty() }
+        require(flatUrls.isNotEmpty()) {
+            "В JSON нет адресов TURN (ключ \"urls\"). Пустое поле — это нормально: " +
+                "тогда используется режим «VK Teams (авто)»."
+        }
         val user = root["username"]?.jsonPrimitive?.contentOrNull ?: ""
         val pass = root["password"]?.jsonPrimitive?.contentOrNull
             ?: root["credential"]?.jsonPrimitive?.contentOrNull ?: ""

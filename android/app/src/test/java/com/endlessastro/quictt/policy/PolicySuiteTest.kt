@@ -153,6 +153,12 @@ class PolicySuiteTest {
         assertEquals("org.example.turnprovider", cp.normalized)
 
         assertEquals(TurnSourceKind.UNKNOWN, TurnSourceParser.parse("just some random text").kind)
+
+        // The VK Teams marker is not a TURN payload: it must behave like an
+        // empty field so the client falls back to the profile / VK Teams.
+        assertEquals(TurnSourceKind.EMPTY, TurnSourceParser.parse(VkSpecCodec.teamsJson()).kind)
+        assertEquals(TurnSourceKind.EMPTY, TurnSourceParser.parse("{}").kind)
+        assertEquals(TurnSourceKind.EMPTY, TurnSourceParser.parse("[]").kind)
     }
 
     @Test

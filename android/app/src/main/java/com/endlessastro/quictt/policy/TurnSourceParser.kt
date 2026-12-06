@@ -27,7 +27,10 @@ object TurnSourceParser {
 
     fun parse(raw: String): ParsedTurnSource {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) {
+        // "{}" is the VK Teams marker emitted by VkSpecCodec.teamsJson(): it
+        // carries no TURN payload, so treat it exactly like an empty field
+        // instead of reporting "ready WebRTC JSON".
+        if (trimmed.isEmpty() || trimmed == "{}" || trimmed == "[]") {
             return ParsedTurnSource(
                 kind = TurnSourceKind.EMPTY,
                 normalized = "",
