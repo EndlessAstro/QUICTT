@@ -207,6 +207,7 @@ QUICTT/
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — компонентная архитектура и потоки данных
 - [`docs/PROTOCOL.md`](docs/PROTOCOL.md) — спецификация протокола QUICTT v1 и формата `quictt://`
 - [`docs/TURN_PROVIDERS.md`](docs/TURN_PROVIDERS.md) — подключение TURN-провайдеров (`coturn`, Cloudflare, HTTP JSON, `ContentProvider`) и режимы VK Calls TURN (`VK Teams` / `hash` / `token`)
+- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — пошаговая диагностика «сервер не отвечает»: preflight-проба, файрвол хоста, облачная security group, CGNAT, `tcpdump` и `quictt-diagnose`
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — план этапов разработки и критерии проверки
 - [`docs/STATUS.md`](docs/STATUS.md) — текущий прогресс и журнал решений
 - [`CHANGELOG.md`](CHANGELOG.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)
