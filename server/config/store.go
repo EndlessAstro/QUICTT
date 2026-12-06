@@ -516,7 +516,13 @@ func (s *Store) ClientURI(clientID, hostOverride, modeOverride string, vkLink ..
 
 	mode := strings.TrimSpace(modeOverride)
 	if mode == "" {
+		// A VK Teams profile is useless on "direct": the whole point of the
+		// marker is to reach the server through TURN relays, so such profiles
+		// default to the TURN pool instead of a direct QUIC dial.
 		mode = "direct"
+		if vk := found.VK; strings.EqualFold(strings.TrimSpace(vk), protocol.VKTeamsMarkerValue) {
+			mode = "turn"
+		}
 	}
 
 	vk := found.VK

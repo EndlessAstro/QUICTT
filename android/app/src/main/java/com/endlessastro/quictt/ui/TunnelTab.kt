@@ -63,7 +63,10 @@ fun TunnelTab(
     val selected = profiles.firstOrNull { it.id == settings.selectedProfileId } ?: profiles.firstOrNull()
     val state = runtime.stats.state
     val isActive = state == "connected" || state == "connecting" || state == "reconnecting"
-    val needsTurnWarning = (settings.autopilotEnabled || settings.selectedMode == "turn") && !settings.hasTurnConfigured()
+    // A "vkteams" profile mints its own call, so TURN needs no manual setup.
+    val profileVkTeams = selected?.parsed()?.getOrNull()?.vk?.equals("vkteams", ignoreCase = true) == true
+    val needsTurnWarning = (settings.autopilotEnabled || settings.selectedMode == "turn") &&
+        !settings.hasTurnConfigured() && !profileVkTeams
 
     var dropdownExpanded by remember { mutableStateOf(false) }
 
@@ -245,6 +248,21 @@ fun TunnelTab(
                                 Text("Настроить", maxLines = 1)
                             }
                         }
+                    }
+                }
+
+                if (profileVkTeams && !settings.hasTurnConfigured()) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "VK Teams (авто): при подключении приложение само создаст звонок и получит TURN-учётки. Ничего настраивать не нужно.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
                     }
                 }
 

@@ -9,7 +9,6 @@
   let newName = '';
   let vkTeams = false;
   let busy = false;
-  let generatingVk = false;
   let detectingHost = false;
   let error = '';
   let copiedId = '';
@@ -31,19 +30,9 @@
   }
 
   async function enableVkTeams() {
-    generatingVk = true;
-    error = '';
-    try {
-      const res = await apiPost('/api/vk/teams/call', {});
-      if ((res.vk || '').trim() !== 'vkteams') throw new Error('Сервер не вернул режим VK Teams');
-      // VK disabled anonymous call joins, so a profile only ever carries the
-      // self-minting VK Teams marker — never a call link or a hash.
-      vkTeams = true;
-    } catch (e) {
-      error = e.message;
-    } finally {
-      generatingVk = false;
-    }
+    // The profile only ever carries the self-minting VK Teams marker — never a
+    // call link or a hash. The client creates its own call at connect time.
+    vkTeams = true;
   }
 
   async function addClient() {
@@ -140,11 +129,10 @@
           <button
             type="button"
             class="btn btn-sm"
-            disabled={generatingVk}
             on:click={enableVkTeams}
             title="Клиент сам создаст звонок VK Teams и получит TURN-учётки (VK отключил анонимный вход по чужим ссылкам)"
           >
-            {generatingVk ? 'Генерация...' : 'Включить VK Teams (авто)'}
+            Включить VK Teams (авто)
           </button>
         {/if}
       </div>

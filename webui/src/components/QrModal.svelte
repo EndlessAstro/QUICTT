@@ -11,7 +11,6 @@
   let uri = '';
   let qrSvg = '';
   let loading = false;
-  let generatingVk = false;
   let vkTeams = false;
   let error = '';
   let copied = false;
@@ -54,18 +53,9 @@
   }
 
   async function enableVkTeams() {
-    generatingVk = true;
-    error = '';
-    try {
-      const res = await apiPost('/api/vk/teams/call', {});
-      if ((res.vk || '').trim() !== 'vkteams') throw new Error('Сервер не вернул режим VK Teams');
-      vkTeams = true;
-      await refreshURI();
-    } catch (e) {
-      error = e.message;
-    } finally {
-      generatingVk = false;
-    }
+    // VK Teams is a marker, never a link: the client mints its own call.
+    vkTeams = true;
+    await refreshURI();
   }
 
   async function disableVkTeams() {
@@ -121,11 +111,10 @@
           <button
             type="button"
             class="btn btn-sm"
-            disabled={generatingVk}
             on:click={enableVkTeams}
             title="Клиент сам создаст звонок и получит TURN-учётки (VK отключил анонимный вход по чужим ссылкам)"
           >
-            {generatingVk ? 'Генерация...' : 'Включить VK Teams (авто)'}
+            Включить VK Teams (авто)
           </button>
         {/if}
       </div>

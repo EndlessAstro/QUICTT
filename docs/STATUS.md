@@ -1,7 +1,7 @@
 # Статус проекта QUICTT
 
-**Статус:** Phase 6 + 6.1 + 6.2 + 6.3 + 6.4 + 6.5 + 6.6 + 6.7 + 6.8 + 6.9 реализованы, релиз [`v0.3.9`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.9) (удаление анонимных звонков VK, watchdog файрвола, spray-диспетчер пула и скорость фазы 1)
-**Последний этап:** Этап 6.9 (скорость фазы 1: spray, буферы 4 МБ, MTU 1360, развязанный TUN-loop, 9 потоков), релиз `v0.3.9`
+**Статус:** Phase 6 + 6.1 + 6.2 + 6.3 + 6.4 + 6.5 + 6.6 + 6.7 + 6.8 + 6.9 + 6.10 реализованы, релиз [`v0.4.0`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.4.0) (удаление анонимных звонков VK, watchdog файрвола, spray-диспетчер пула и скорость фазы 1, прозрачная диагностика TURN, VK Teams по умолчанию для профилей из Web UI)
+**Последний этап:** Этап 6.10 (полировка `v0.4.0`: прозрачные ошибки TURN, VK Teams по умолчанию для `quictt://` из Web UI, чистка BOM), релиз `v0.4.0`
 
 ---
 
@@ -24,8 +24,9 @@
 | **Этап 6.5** | Автооткрытие UDP-порта и диагностика ingress | **ГОТОВО, релиз `v0.3.5`** | `server/firewall` применяет `INPUT udp/<port> ACCEPT` через `iptables`/`ufw`/`firewalld`/`nftables` (флаг `-no-firewall`), `DualConn.ReceivedPackets` + `[DIAG]`-лог раз в 30 с, счётчик «Получено UDP» в Web UI; netfilter-хук ищет `/opt/sbin/iptables` и пишет лог. |
 | **Этап 6.6** | `quictt-diagnose` и исправление входа в VK | **ГОТОВО, релиз `v0.3.6`** | Read-only `scripts/entware/diagnose.sh` → `/opt/bin/quictt-diagnose` (в `.ipk`), вход в VK через `oauth.vk.com/authorize?display=mobile&scope=messages` без самодельного UA, `iptables -w 5` с fallback. |
 | **Этап 6.7** | Preflight-проба через TURN-релей | **ГОТОВО, релиз `v0.3.7`** | После `TURN allocated` клиент отправляет `0x04` эхо через релей до сервера: `TURN preflight OK` подтверждает доступность сервера и совпадение obfs-ключа; иначе — быстрая ошибка вместо 15-секундного таймаута. |
-| **Этап 6.8** | Удаление анонимных звонков VK + watchdog файрвола | **ГОТОВО, релиз `v0.3.9`** | Hash-режим вырезан из `core/turnvk`, `protocol`, CLI, Android и Web UI (`error 960`); поле `vk` принимает только `vkteams`. Сервер каждые 10 с проверяет `INPUT udp/<port> ACCEPT` и восстанавливает правило; `S99quictt stop` без `killall`. |
-| **Этап 6.9** | Скорость фазы 1 | **ГОТОВО, релиз `v0.3.9`** | Spray-диспетчер в `core/transport/pool.go` (крупные пакеты round-robin, мелкие и первые 64 пакета — на лучшем релее), round-robin даунлинка на сервере, сокетные буферы 4 МБ, MTU 1360, 9 потоков, развязанный Android TUN-loop. Замер на устройстве — следующий шаг. |
+| **Этап 6.8** | Удаление анонимных звонков VK + watchdog файрвола | **ГОТОВО, релиз `v0.4.0`** | Hash-режим вырезан из `core/turnvk`, `protocol`, CLI, Android и Web UI (`error 960`); поле `vk` принимает только `vkteams`. Сервер каждые 10 с проверяет `INPUT udp/<port> ACCEPT` и восстанавливает правило; `S99quictt stop` без `killall`. |
+| **Этап 6.9** | Скорость фазы 1 | **ГОТОВО, релиз `v0.4.0`** | Spray-диспетчер в `core/transport/pool.go` (крупные пакеты round-robin, мелкие и первые 64 пакета — на лучшем релее), round-robin даунлинка на сервере, сокетные буферы 4 МБ, MTU 1360, 9 потоков, развязанный Android TUN-loop. |
+| **Этап 6.10** | Диагностика и удобство `v0.4.0` | **ГОТОВО, релиз `v0.4.0`** | Ошибки конфигурации TURN помечаются `errTurnProfile` и не притворяются сетевыми; профиль без VK-маркера и профиль с `vkteams` работают через VK Teams, а `quictt://` из Web UI получает `mode=turn`; Web UI не делает лишний вызов `/api/vk/teams/call`; убраны BOM из скриптов, доков и webui-компонентов. |
 
 ---
 
@@ -61,9 +62,9 @@
 
 ---
 
-## Последняя локальная проверка (2026-12-06, Phase 6.9)
+## Последняя локальная проверка (2026-12-06, релиз 0.4.0)
 
-- `gofmt -l .` — чисто, `go build ./...`, `go vet ./...`, `go test -count=1 ./...` — PASS (включая новые `TestPoolSpraysBulkFlowAcrossAllHealthyStreams`, `TestPoolKeepsSmallPacketsOnBestStream`, `TestPoolSpraysOnlyAfterFlowRampUp`, `TestPoolNeverSpraysToDeadStreams`).
+- `gofmt -l .` — чисто, `go build ./...`, `go vet ./...`, `go test -count=1 ./...` — PASS (включая `TestStreamCredentialsMarksProfileErrorsNotNetwork`, `TestStreamCredentialsKeepsNetworkErrorsUnmarked`, тест режима `quictt://` для `vkteams` и тесты spray-пула).
 - Кросс-сборки `linux/amd64`, `linux/arm64`, `linux/mipsle` (softfloat), `linux/armv7` — PASS; `GOOS=android GOARCH=arm64 go build ./core/mobile/` — PASS.
 - `npm.cmd run build` в `webui/` — PASS (Svelte-бандл собран в `server/api/dist`).
 - Android-сборка и `go test -race` выполняются в GitHub Actions (локально нет Android SDK и cgo).
@@ -74,5 +75,5 @@
 - GitHub Actions на `v0.3.7`: **Release** (Verify Go Test Suite + Build Entware + Build Android APK), **Guard**, **WebUI Build & Check**, **Security & Vulncheck**, **Checking & Tests**, **Build Entware packages**, **Build Android Client** — все зелёные; Kotlin unit-тесты и APK собраны.
 - Релиз [`v0.3.7`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.7) опубликован: подписанный APK, IPK для `aarch64-3.10`/`armv7-3.2`/`mipsel-3.4`/`x64-3.2`, бинарники `linux/arm64|armv7|mipsel-softfloat|amd64`, `install.sh` (устанавливает `quictt-diagnose`), `SHA256SUMS.txt`.
 - Добавлен [`docs/TROUBLESHOOTING.md`](TROUBLESHOOTING.md) — дерево диагностики «сервер не отвечает» (preflight → файрвол хоста → security group → CGNAT → `tcpdump`).
-- Релиз `v0.3.9` (2026-12-06): удаление анонимных звонков VK, watchdog файрвола, спрей-диспетчер и скорость фазы 1.
+- Релиз `v0.4.0` (2026-12-06): удаление анонимных звонков VK, watchdog файрвола, спрей-диспетчер и скорость фазы 1, прозрачные ошибки TURN и `mode=turn` по умолчанию для `vkteams`-профилей.
 - Осталось: боевой замер скорости на роутере пользователя (6 параллельных TCP через TURN). Если агрегат ≈ N × 3 Мбит/с — виноват pinning (исправлено), если ≈ 3–5 Мбит/с — шейпинг на стороне VK, нужна фаза 2.

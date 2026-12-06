@@ -134,6 +134,20 @@ func TestClientURIEmbedsVKTeamsMarkerOnly(t *testing.T) {
 		t.Fatalf("override VK = %q", override.VK)
 	}
 
+	// A VK Teams profile must default to the TURN pool: dialing it directly
+	// defeats the whole purpose of the marker.
+	defaultURI, err := st.ClientURI(rec.ID, "", "")
+	if err != nil {
+		t.Fatalf("ClientURI default mode: %v", err)
+	}
+	defProf, err := protocol.DecodeURI(defaultURI)
+	if err != nil {
+		t.Fatalf("DecodeURI default mode: %v", err)
+	}
+	if defProf.Mode != "turn" {
+		t.Fatalf("VK Teams profile default mode = %q, want turn", defProf.Mode)
+	}
+
 	// VK disabled anonymous call joins: links and hashes must be rejected.
 	for _, bad := range []string{
 		"https://vk.com/call/join/abcDEF123",

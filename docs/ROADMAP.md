@@ -293,6 +293,14 @@
 - [x] **Step 4:** MTU по умолчанию 1360, `InitialPacketSize` 1400, 9 потоков по умолчанию (Go + Android).
 - [x] **Step 5:** Android TUN-loop развязан: очередь 512 пакетов между чтением TUN и `SendUplink`.
 - [ ] **Step 6 (фаза 2, при необходимости):** QUIC-стримы вместо датаграмм или raw SRTP без внешнего congestion control, если замер покажет 3–5 Мбит/с на поток.
+
+### Task 6.11: Диагностика и удобство `v0.4.0`
+**Files:** `core/engine.go` (+ тесты), `server/config/store.go` (+ тест), `android/.../vpn/TurnProviderImpl.kt`, `ui/TunnelTab.kt`, `policy/ProfileUriParser.kt`, `webui/src/components/{QrModal,ClientsTab}.svelte`, `scripts/entware/install.sh`, версионные файлы
+
+- [x] **Step 1:** Ошибки получения TURN-учёток делятся на сетевые и конфигурационные (`errTurnProfile`); подсказка «проверьте UDP-порт/фаервол/CGNAT» показывается только для сетевых.
+- [x] **Step 2:** Профиль без VK-маркера и профиль с `vkteams` получают VK Teams; `quictt://` из Web UI для `vkteams` получает `mode=turn` по умолчанию.
+- [x] **Step 3:** Web UI ставит маркер VK Teams локально, без `/api/vk/teams/call`; Android не показывает ложное «TURN-реле не заданы» для `vkteams`-профиля.
+- [x] **Step 4:** Версия `0.4.0` в `VERSION`, `core/mobile/bridge.go`, `webui/package.json`/`package-lock.json`; BOM убран из скриптов, доков и svelte-компонентов.
 ### Task 6.6: Тесты, документация, релиз
 - [x] `go test -race ./...`, `go vet ./...`, сборка WebUI и Android — зелёные в GitHub Actions (на коммите `b24361f`); локально пройдены `gofmt`, `go build/vet/test`, WebUI-сборка и кросс-сборки `arm64`/`armv7`/`mipsel`/`amd64`.
 - [x] Обновить `docs/TURN_PROVIDERS.md`, `README.md`, `CHANGELOG.md`; релиз [`v0.3.0`](https://github.com/EndlessAstro/QUICTT/releases/tag/v0.3.0) опубликован (APK, IPK, бинарники, `SHA256SUMS.txt`).
