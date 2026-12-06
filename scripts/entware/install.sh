@@ -1,4 +1,4 @@
-﻿#!/bin/sh
+#!/bin/sh
 # QUICTT Entware / Netcraze / Keenetic installer
 # Usage:
 #   wget -qO- https://raw.githubusercontent.com/EndlessAstro/QUICTT/main/scripts/entware/install.sh | sh
